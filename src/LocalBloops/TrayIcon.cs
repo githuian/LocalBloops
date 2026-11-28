@@ -53,6 +53,7 @@ namespace LocalBloops
             _garage61Save = new WF.ToolStripMenuItem("Save Garage 61 link for this track/car (from clipboard)", null, (_, _) => _controller.SaveGarage61LinkFromClipboard());
 
             var menu = new WF.ContextMenuStrip();
+            menu.Items.Add(new WF.ToolStripMenuItem(AppVersion.Label) { Enabled = false });
             menu.Items.Add(_status);
             menu.Items.Add(_reference);
             menu.Items.Add(new WF.ToolStripSeparator());

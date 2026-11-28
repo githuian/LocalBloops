@@ -55,7 +55,7 @@ src/LocalBloops/bin/Release/net8.0-windows/LocalBloops.exe "C:\Users\me\Document
 
 ## Using it
 
-The app runs from the tray icon. The overlay is click-through, so it never steals input from the sim.
+The app runs from the tray icon; the top of its menu shows the version (and *Debug build* for Debug builds). The overlay is click-through, so it never steals input from the sim.
 
 | Action | How |
 | --- | --- |
