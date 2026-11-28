@@ -382,10 +382,7 @@ namespace LocalBloops.Overlay
                 {
                     double u = (double)i / (n - 1);
                     if (u > tw.CarFraction) break;
-                    double raw = tw.RawPctAt(u);
-                    float v;
-                    if (raw >= 0) v = current[Bin(raw)];
-                    else v = previous != null ? previous[Bin(raw + 1)] : float.NaN;
+                    float v = SampleLive(current, previous, tw.RawPctAt(u));
 
                     if (float.IsNaN(v))
                     {
@@ -402,6 +399,31 @@ namespace LocalBloops.Overlay
             if (!any) return;
             geo.Freeze();
             dc.DrawGeometry(null, pen, geo);
+        }
+
+        /// <summary>
+        /// Live channel at an unwrapped pct (negative = previous lap), interpolated between grid bins
+        /// like <see cref="LapData.Sample"/> so the live line is as smooth as the reference. Next to a
+        /// bin that hasn't been filled yet (just ahead of the car) it holds the last filled value.
+        /// </summary>
+        private static float SampleLive(float[] current, float[]? previous, double raw)
+        {
+            double x = raw * LapData.Bins;
+            int i0 = (int)Math.Floor(x);
+            float v0 = LiveBin(current, previous, i0);
+            if (float.IsNaN(v0)) return float.NaN;
+            float v1 = LiveBin(current, previous, i0 + 1);
+            if (float.IsNaN(v1)) return v0;
+            return (float)(v0 + (v1 - v0) * (x - i0));
+        }
+
+        /// <summary>Bin i of the current lap, or of the previous lap for i &lt; 0.</summary>
+        private static float LiveBin(float[] current, float[]? previous, int i)
+        {
+            int n = LapData.Bins;
+            if (i >= 0) return i < n ? current[i] : float.NaN;
+            if (previous == null || i < -n) return float.NaN;
+            return previous[i + n];
         }
 
         private static int Bin(double pct) => Math.Clamp((int)(pct * LapData.Bins), 0, LapData.Bins - 1);
