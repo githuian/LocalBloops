@@ -283,6 +283,13 @@ namespace LocalBloops
                 // A Garage 61 reference is for a real track; set it aside so the demo uses its own laps.
                 _referenceBeforeDemo = _reference;
                 _reference = null;
+                // The demo is for looking at the overlay, so undo a "Hide overlay" left on from before.
+                if (Settings.OverlayHidden)
+                {
+                    Settings.OverlayHidden = false;
+                    Settings.Save();
+                    RefreshOverlayVisibility();
+                }
                 _demoMode = true;
                 _demo.Start();
             }
