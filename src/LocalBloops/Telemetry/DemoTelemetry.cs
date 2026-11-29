@@ -1,0 +1,263 @@
+using System;
+using System.Diagnostics;
+using System.Threading;
+
+namespace LocalBloops.Telemetry
+{
+    /// <summary>
+    /// A fake iRacing session for testing without the sim: a car lapping a made-up 3.6 km track
+    /// at 60 Hz. It raises the same events as <see cref="LiveTelemetry"/>, on its own thread.
+    /// Each lap varies a little (corner speeds, braking), and every fifth lap has a short
+    /// off-track moment, so deltas, personal bests and invalid laps all show up.
+    /// </summary>
+    public sealed class DemoTelemetry : IDisposable
+    {
+        public const string TrackId = "demo";
+        public const string CarPath = "localbloops_demo";
+
+        private const double TrackLength = 3600;  // m
+        private const double TopSpeed = 80;       // m/s
+        private const double MaxBrake = 15;       // m/s^2
+        private const double Hz = 60;
+
+        /// <summary>Start/finish is in the middle of the main straight.</summary>
+        private static readonly Corner[] Corners =
+        {
+            new Corner(0.12, 24, 120, +1),   // hairpin at the end of the main straight
+            new Corner(0.27, 42, 160, -1),
+            new Corner(0.36, 50, 100, +1),
+            new Corner(0.52, 30, 140, +1),
+            new Corner(0.64, 58, 220, -1),   // long fast sweeper
+            new Corner(0.78, 36, 110, -1),
+            new Corner(0.86, 46, 130, +1),
+        };
+
+        private readonly struct Corner
+        {
+            public Corner(double pct, double speed, double length, int dir)
+            {
+                Pct = pct;
+                Speed = speed;
+                Length = length;
+                Dir = dir;
+            }
+
+            public double Pct { get; }
+            public double Speed { get; }   // m/s at the apex
+            public double Length { get; }  // m
+            public int Dir { get; }        // +1 right, -1 left
+        }
+
+        private readonly Random _rng = new Random();
+        private ManualResetEvent? _stopEvent;
+        private Thread? _thread;
+        private volatile bool _stop;
+
+        public event Action<TelemetryFrame>? FrameReceived;
+        public event Action<SessionInfo>? SessionInfoChanged;
+        public event Action<bool>? ConnectionChanged;
+
+        public bool IsRunning => _thread != null;
+
+        public void Start()
+        {
+            if (_thread != null) return;
+            _stop = false;
+            _stopEvent = new ManualResetEvent(false);
+            _thread = new Thread(Run) { IsBackground = true, Name = "demo telemetry" };
+            _thread.Start();
+        }
+
+        /// <summary>Stops the fake session; raises ConnectionChanged(false) before returning.</summary>
+        public void Stop()
+        {
+            if (_thread == null) return;
+            _stop = true;
+            _stopEvent!.Set();
+            _thread.Join(2000);
+            _thread = null;
+            _stopEvent.Dispose();
+            _stopEvent = null;
+        }
+
+        public void Dispose() => Stop();
+
+        public static SessionInfo CreateSession() => SessionInfo.Parse(SessionYaml);
+
+        private const string SessionYaml =
+            "---\n" +
+            "WeekendInfo:\n" +
+            " TrackName: localbloops demo\n" +
+            " TrackID: " + TrackId + "\n" +
+            " TrackLength: 3.60 km\n" +
+            " TrackDisplayName: LocalBloops Demo Ring\n" +
+            "DriverInfo:\n" +
+            " DriverCarIdx: 0\n" +
+            " Drivers:\n" +
+            " - CarIdx: 0\n" +
+            "   UserName: Demo Driver\n" +
+            "   CarID: demo\n" +
+            "   CarPath: " + CarPath + "\n" +
+            "   CarScreenName: Demo Car (fake session)\n" +
+            "...\n";
+
+        private void Run()
+        {
+            try
+            {
+                ConnectionChanged?.Invoke(true);
+                SessionInfoChanged?.Invoke(CreateSession());
+
+                var clock = Stopwatch.StartNew();
+                double[] profile = BuildProfile(1.0, 1.0);
+                double s = 0.80 * TrackLength;  // start late in the lap so the first timed lap begins soon
+                int lap = 0;
+                int tick = 0;
+                double lastT = 0;
+                bool offThisLap = false;
+                double offAt = 0;
+
+                while (!_stop)
+                {
+                    tick++;
+                    double wait = tick / Hz - clock.Elapsed.TotalSeconds;
+                    if (wait > 0 && _stopEvent!.WaitOne(TimeSpan.FromSeconds(wait))) break;
+                    if (_stop) break;
+
+                    double t = clock.Elapsed.TotalSeconds;
+                    double dt = Math.Min(t - lastT, 0.1);
+                    lastT = t;
+
+                    double v = Sample(profile, s);
+                    s += v * dt;
+                    if (s >= TrackLength)
+                    {
+                        s -= TrackLength;
+                        lap++;
+                        // A new driver mood each lap: slightly different corner speeds and braking.
+                        profile = BuildProfile(0.97 + 0.05 * _rng.NextDouble(), 0.9 + 0.15 * _rng.NextDouble());
+                        offThisLap = lap % 5 == 0;
+                        offAt = Corners[_rng.Next(Corners.Length)].Pct * TrackLength;
+                    }
+
+                    // Throttle/brake from how the speed profile changes just ahead.
+                    double ahead = Sample(profile, s + Math.Max(1, v * 0.05));
+                    double accel = (ahead * ahead - v * v) / (2 * Math.Max(1, v * 0.05));
+                    float throttle, brake;
+                    if (accel < -1)
+                    {
+                        throttle = 0;
+                        brake = (float)Math.Min(1, -accel / MaxBrake);
+                    }
+                    else
+                    {
+                        brake = 0;
+                        throttle = (float)Math.Clamp(accel / Drive(v) * 0.9 + 0.35, 0.25, 1);
+                        if (v > TopSpeed - 0.5) throttle = 1;
+                    }
+
+                    bool off = offThisLap && s > offAt && s < offAt + 40;
+
+                    var f = new TelemetryFrame
+                    {
+                        SessionTime = t,
+                        Lap = lap,
+                        LapDist = (float)s,
+                        LapDistPct = (float)(s / TrackLength),
+                        Speed = (float)v,
+                        Throttle = throttle,
+                        Brake = brake,
+                        Gear = GearFor(v),
+                        Steer = (float)SteerAt(s),
+                        OnPitRoad = false,
+                        TrackSurface = off ? TrackSurface.OffTrack : TrackSurface.OnTrack,
+                        IsOnTrack = true,
+                    };
+                    FrameReceived?.Invoke(f);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Demo telemetry stopped", ex);
+            }
+            finally
+            {
+                ConnectionChanged?.Invoke(false);
+            }
+        }
+
+        /// <summary>Usable acceleration at speed v, falling off towards top speed.</summary>
+        private static double Drive(double v) => Math.Max(0.3, 9.0 * (1 - v / (TopSpeed + 4)));
+
+        /// <summary>
+        /// Fastest speed at each metre: corner limits, then braking (backward pass) and
+        /// acceleration (forward pass). The track is a loop, so each pass runs twice around.
+        /// </summary>
+        private static double[] BuildProfile(double cornerScale, double brakeScale)
+        {
+            int n = (int)TrackLength;
+            var v = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                double limit = TopSpeed;
+                foreach (var c in Corners)
+                {
+                    double d = Math.Abs(Wrap(i - c.Pct * TrackLength));
+                    if (d < c.Length / 2) limit = Math.Min(limit, c.Speed * cornerScale * (1 + 0.15 * d / (c.Length / 2)));
+                }
+                v[i] = limit;
+            }
+
+            double brake = MaxBrake * brakeScale;
+            for (int k = 2 * n - 1; k >= 0; k--)
+            {
+                int i = k % n, j = (i + 1) % n;
+                v[i] = Math.Min(v[i], Math.Sqrt(v[j] * v[j] + 2 * brake));
+            }
+            for (int k = 0; k < 2 * n; k++)
+            {
+                int i = k % n, j = (i + n - 1) % n;
+                v[i] = Math.Min(v[i], Math.Sqrt(v[j] * v[j] + 2 * Drive(v[j])));
+            }
+            return v;
+        }
+
+        private static double Sample(double[] profile, double s)
+        {
+            int n = profile.Length;
+            s = ((s % n) + n) % n;
+            int i = (int)s;
+            double f = s - i;
+            return profile[i] + (profile[(i + 1) % n] - profile[i]) * f;
+        }
+
+        /// <summary>Signed distance folded into [-L/2, L/2).</summary>
+        private static double Wrap(double d)
+        {
+            d %= TrackLength;
+            if (d >= TrackLength / 2) d -= TrackLength;
+            if (d < -TrackLength / 2) d += TrackLength;
+            return d;
+        }
+
+        private static double SteerAt(double s)
+        {
+            double steer = 0;
+            foreach (var c in Corners)
+            {
+                double d = Wrap(s - c.Pct * TrackLength);
+                double half = c.Length / 2 + 30;
+                if (Math.Abs(d) < half) steer += c.Dir * 0.9 * Math.Cos(d / half * Math.PI / 2) * (30 / c.Speed);
+            }
+            return steer;
+        }
+
+        private static int GearFor(double v)
+        {
+            double[] up = { 20, 30, 40, 50, 60, 70 };
+            int g = 1;
+            foreach (var u in up) if (v > u) g++;
+            return g;
+        }
+    }
+}

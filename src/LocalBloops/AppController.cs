@@ -64,8 +64,18 @@ namespace LocalBloops
 
         private readonly Dispatcher _ui;
         private readonly LiveTelemetry _live = new LiveTelemetry();
+        private readonly DemoTelemetry _demo = new DemoTelemetry();
         private readonly LapRecorder _recorder = new LapRecorder(trackLive: true);
         private readonly object _frameLock = new object();
+        /// <summary>The recorder isn't thread-safe, and live and demo events come from different threads.</summary>
+        private readonly object _recorderLock = new object();
+
+        /// <summary>While on, the fake session drives everything and the real iRacing reader is ignored.</summary>
+        private volatile bool _demoMode;
+        /// <summary>Last session the real iRacing reported, restored when demo mode is turned off.</summary>
+        private volatile SessionInfo? _liveSession;
+        /// <summary>The reference in use when demo mode was turned on, put back when it's turned off.</summary>
+        private ReferenceLap? _referenceBeforeDemo;
 
         private TelemetryFrame _frame;
         private bool _hasFrame;
@@ -102,11 +112,15 @@ namespace LocalBloops
             _tray = new TrayIcon(this);
             if (_overlay?.HotkeyError != null) _tray.Notify("Hotkey unavailable", _overlay.HotkeyError);
 
-            _live.ConnectionChanged += OnConnectionChanged;
-            _live.SessionInfoChanged += OnSessionInfoChanged;
-            _live.FrameReceived += OnFrame;
+            _live.ConnectionChanged += c => { if (!_demoMode) OnConnectionChanged(c); };
+            _live.SessionInfoChanged += s => { _liveSession = s; if (!_demoMode) OnSessionInfoChanged(s); };
+            _live.FrameReceived += f => { if (!_demoMode) OnFrame(f); };
+            _demo.ConnectionChanged += c => { if (_demoMode) OnConnectionChanged(c); };
+            _demo.SessionInfoChanged += s => { if (_demoMode) OnSessionInfoChanged(s); };
+            _demo.FrameReceived += f => { if (_demoMode) OnFrame(f); };
             _recorder.LapCompleted += OnLapCompleted;
             _live.Start();
+            if (args.Any(a => string.Equals(a, "--demo", StringComparison.OrdinalIgnoreCase))) SetDemoMode(true);
 
             var ibt = args.FirstOrDefault(a => a.EndsWith(".ibt", StringComparison.OrdinalIgnoreCase));
             var csv = args.FirstOrDefault(a => a.EndsWith(".csv", StringComparison.OrdinalIgnoreCase));
@@ -184,7 +198,7 @@ namespace LocalBloops
             _connected = connected;
             if (!connected)
             {
-                _recorder.Reset();
+                lock (_recorderLock) _recorder.Reset();
                 lock (_frameLock) _hasFrame = false;
             }
             Ui(() =>
@@ -211,7 +225,7 @@ namespace LocalBloops
             }
             if (old?.ComboKey == info.ComboKey) return;
 
-            _recorder.Reset();
+            lock (_recorderLock) _recorder.Reset();
             _last = null;
             _best = LapStore.Load(info.ComboKey);
 
@@ -249,7 +263,53 @@ namespace LocalBloops
                 _frame = f;
                 _hasFrame = true;
             }
-            _recorder.Add(f);
+            lock (_recorderLock) _recorder.Add(f);
+        }
+
+        // ---- demo mode ----
+
+        public bool DemoMode => _demoMode;
+
+        /// <summary>
+        /// Swaps between the real iRacing reader and a fake session (a car lapping a made-up track),
+        /// so the overlay, laps and personal bests can be tried without the sim.
+        /// </summary>
+        public void SetDemoMode(bool on)
+        {
+            if (on == _demoMode) return;
+            Log.Info(on ? "Demo mode on (fake iRacing session)" : "Demo mode off");
+            if (on)
+            {
+                // A Garage 61 reference is for a real track; set it aside so the demo uses its own laps.
+                _referenceBeforeDemo = _reference;
+                _reference = null;
+                _demoMode = true;
+                _demo.Start();
+            }
+            else
+            {
+                _demo.Stop();          // its disconnect still gets through and clears the fake lap
+                _demoMode = false;
+                _reference = _referenceBeforeDemo;
+                _referenceBeforeDemo = null;
+                OnConnectionChanged(false);
+                if (_live.IsConnected) OnConnectionChanged(true);
+                var real = _liveSession;
+                if (real != null)
+                {
+                    OnSessionInfoChanged(real);
+                }
+                else
+                {
+                    // No real session to go back to: forget the fake one and its laps.
+                    var demoCombo = _session?.ComboKey;
+                    _session = null;
+                    _best = _last = null;
+                    var r = _reference;
+                    if (r != null && r.Kind != ReferenceKind.Garage61 && r.Lap.ComboKey == demoCombo) _reference = null;
+                }
+            }
+            _tray?.Refresh();
         }
 
         private void OnLapCompleted(LapData lap)
@@ -375,7 +435,14 @@ namespace LocalBloops
                 var result = t.Result;
                 var lap = result.Lap;
                 string who = result.Driver.Length > 0 ? result.Driver : Path.GetFileNameWithoutExtension(path);
-                _reference = new ReferenceLap(lap, ReferenceKind.Garage61, "G61 " + who);
+                var loaded = new ReferenceLap(lap, ReferenceKind.Garage61, "G61 " + who);
+                // The startup reload can finish after demo mode started: keep it for when the demo ends.
+                if (quiet && _demoMode)
+                {
+                    _referenceBeforeDemo = loaded;
+                    return;
+                }
+                _reference = loaded;
                 Settings.Garage61Reference = path;
                 Settings.Save();
                 _tray?.Refresh();
@@ -449,6 +516,12 @@ namespace LocalBloops
             _overlay?.ApplyPinnableStyle();
         }
 
+        public void SetFillReferenceTraces(bool fill)
+        {
+            Settings.FillReferenceTraces = fill;
+            Settings.Save();
+        }
+
         public void SetOffTrackInvalidates(bool value)
         {
             Settings.OffTrackInvalidatesLap = value;
@@ -462,7 +535,7 @@ namespace LocalBloops
         /// </summary>
         public void OpenGarage61Search()
         {
-            var session = _connected ? _session : null;
+            var session = _connected && !_demoMode ? _session : null;
             var url = Garage61Links.SearchUrl(session, Settings, out bool filtered);
             try
             {
@@ -483,7 +556,7 @@ namespace LocalBloops
         /// <summary>Remembers the Garage 61 IDs from a filtered search URL on the clipboard for this track/car.</summary>
         public void SaveGarage61LinkFromClipboard()
         {
-            var session = _connected ? _session : null;
+            var session = _connected && !_demoMode ? _session : null;
             string? text = null;
             try
             {
@@ -522,6 +595,8 @@ namespace LocalBloops
         {
             if (_disposed) return;
             _disposed = true;
+            _demoMode = false;
+            _demo.Dispose();
             _live.Dispose();
             _overlay?.SaveBounds();
             _overlay?.Close();

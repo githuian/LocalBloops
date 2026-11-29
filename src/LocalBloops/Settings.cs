@@ -55,6 +55,9 @@ namespace LocalBloops
         public bool UseMph => string.Equals(SpeedUnit, "mph", StringComparison.OrdinalIgnoreCase);
 
         public bool OffTrackInvalidatesLap { get; set; } = true;
+
+        /// <summary>Shade the area under the reference traces instead of drawing just a line.</summary>
+        public bool FillReferenceTraces { get; set; } = true;
         public double MetersBehind { get; set; } = 150;
         public double MetersAhead { get; set; } = 500;
         public bool OverlayHidden { get; set; }

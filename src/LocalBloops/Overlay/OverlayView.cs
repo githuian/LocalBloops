@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -40,6 +41,11 @@ namespace LocalBloops.Overlay
         private static readonly Pen ThrottleLive = FrozenPen(Color.FromRgb(0x2E, 0xE0, 0x5A), 2.2);
         private static readonly Pen BrakeRef = FrozenPen(Color.FromArgb(0x60, 0xE8, 0x3A, 0x3A), 1.5);
         private static readonly Pen BrakeLive = FrozenPen(Color.FromRgb(0xFF, 0x45, 0x45), 2.2);
+
+        // Shading under the reference traces (Settings.FillReferenceTraces).
+        private static readonly Brush SpeedFill = Frozen(new SolidColorBrush(Color.FromArgb(0x38, 0x5A, 0xB4, 0xFF)));
+        private static readonly Brush ThrottleFill = Frozen(new SolidColorBrush(Color.FromArgb(0x50, 0x2E, 0xCC, 0x55)));
+        private static readonly Brush BrakeFill = Frozen(new SolidColorBrush(Color.FromArgb(0x60, 0xE8, 0x3A, 0x3A)));
 
         private readonly AppController _controller;
         private TimeSpan _lastRender;
@@ -217,7 +223,8 @@ namespace LocalBloops.Overlay
 
             double Y(float v) => r.Bottom - Math.Clamp(v / maxV, 0, 1) * r.Height;
 
-            if (reference != null) DrawPolyline(dc, SpeedRef, r, tw, pct => Y(LapData.Sample(reference.Speed, pct)), true);
+            bool fill = _controller.Settings.FillReferenceTraces;
+            if (reference != null) DrawPolyline(dc, SpeedRef, r, tw, pct => Y(LapData.Sample(reference.Speed, pct)), true, fill ? SpeedFill : null);
             DrawLive(dc, SpeedLive, r, tw, st.Live, g => g.Speed, Y);
             DrawCar(dc, r, tw);
 
@@ -242,8 +249,9 @@ namespace LocalBloops.Overlay
             var reference = st.Reference?.Lap;
             if (reference != null)
             {
-                DrawPolyline(dc, ThrottleRef, r, tw, pct => Y(LapData.Sample(reference.Throttle, pct)), true);
-                DrawPolyline(dc, BrakeRef, r, tw, pct => Y(LapData.Sample(reference.Brake, pct)), true);
+                bool fill = _controller.Settings.FillReferenceTraces;
+                DrawPolyline(dc, ThrottleRef, r, tw, pct => Y(LapData.Sample(reference.Throttle, pct)), true, fill ? ThrottleFill : null);
+                DrawPolyline(dc, BrakeRef, r, tw, pct => Y(LapData.Sample(reference.Brake, pct)), true, fill ? BrakeFill : null);
             }
             DrawLive(dc, ThrottleLive, r, tw, st.Live, g => g.Throttle, Y);
             DrawLive(dc, BrakeLive, r, tw, st.Live, g => g.Brake, Y);
@@ -343,20 +351,37 @@ namespace LocalBloops.Overlay
         }
 
         /// <summary>Plots a reference channel across the whole window (wraps over start/finish).</summary>
-        private static void DrawPolyline(DrawingContext dc, Pen pen, Rect r, TraceWindow tw, Func<double, double> yAt, bool wholeWindow)
+        private static void DrawPolyline(DrawingContext dc, Pen pen, Rect r, TraceWindow tw, Func<double, double> yAt, bool wholeWindow, Brush? fill = null)
         {
             int n = Math.Max(2, (int)(r.Width / 2));
+            var points = new List<Point>(n);
+            for (int i = 0; i < n; i++)
+            {
+                double u = (double)i / (n - 1);
+                if (!wholeWindow && u > tw.CarFraction) break;
+                points.Add(new Point(r.Left + u * r.Width, yAt(tw.PctAt(u))));
+            }
+            if (points.Count < 2) return;
+
+            if (fill != null)
+            {
+                // Shaded area between the trace and the bottom of the panel.
+                var area = new StreamGeometry();
+                using (var ctx = area.Open())
+                {
+                    ctx.BeginFigure(new Point(points[0].X, r.Bottom), true, true);
+                    ctx.PolyLineTo(points, false, false);
+                    ctx.LineTo(new Point(points[^1].X, r.Bottom), false, false);
+                }
+                area.Freeze();
+                dc.DrawGeometry(fill, null, area);
+            }
+
             var geo = new StreamGeometry();
             using (var ctx = geo.Open())
             {
-                for (int i = 0; i < n; i++)
-                {
-                    double u = (double)i / (n - 1);
-                    if (!wholeWindow && u > tw.CarFraction) break;
-                    var p = new Point(r.Left + u * r.Width, yAt(tw.PctAt(u)));
-                    if (i == 0) ctx.BeginFigure(p, false, false);
-                    else ctx.LineTo(p, true, false);
-                }
+                ctx.BeginFigure(points[0], false, false);
+                ctx.PolyLineTo(points.GetRange(1, points.Count - 1), true, false);
             }
             geo.Freeze();
             dc.DrawGeometry(null, pen, geo);
