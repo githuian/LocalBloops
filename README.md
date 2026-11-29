@@ -5,6 +5,10 @@ compared against a reference lap. Everything is local. Reference laps come from 
 `.ibt` files on disk, or from Garage 61 CSV exports you've downloaded. It never connects to Garage 61 or any other online
 service, and it has no NuGet dependencies (the irsdk reader is built in).
 
+![LocalBloops overlay: delta bar, throttle and brake traces over the shaded reference lap, and the gear panel](docs/overlay.png)
+
+*The overlay in demo mode: bright lines are your live throttle and brake, the shaded areas are the reference lap.*
+
 > **iRacing must run in borderless or windowed mode.** Exclusive fullscreen draws over every other
 > window, so the overlay won't be visible. In iRacing, **Alt+Enter switches to exclusive fullscreen**, not
 > borderless. For borderless, use windowed mode with the border turned off (see below).

@@ -109,7 +109,7 @@ namespace LocalBloops.Telemetry
                 SessionInfoChanged?.Invoke(CreateSession());
 
                 var clock = Stopwatch.StartNew();
-                double[] profile = BuildProfile(1.0, 1.0);
+                double[] profile = BuildProfile(new Mood());
                 double s = 0.80 * TrackLength;  // start late in the lap so the first timed lap begins soon
                 int lap = 0;
                 int tick = 0;
@@ -134,8 +134,8 @@ namespace LocalBloops.Telemetry
                     {
                         s -= TrackLength;
                         lap++;
-                        // A new driver mood each lap: slightly different corner speeds and braking.
-                        profile = BuildProfile(0.97 + 0.05 * _rng.NextDouble(), 0.9 + 0.15 * _rng.NextDouble());
+                        // A new driver mood each lap, corner by corner, so the live traces never sit on the reference.
+                        profile = BuildProfile(Mood.Random(_rng));
                         offThisLap = lap % 5 == 0;
                         offAt = Corners[_rng.Next(Corners.Length)].Pct * TrackLength;
                     }
@@ -189,35 +189,82 @@ namespace LocalBloops.Telemetry
         /// <summary>Usable acceleration at speed v, falling off towards top speed.</summary>
         private static double Drive(double v) => Math.Max(0.3, 9.0 * (1 - v / (TopSpeed + 4)));
 
+        /// <summary>How the driver takes each corner on one lap; 1 everywhere is the neutral lap.</summary>
+        private sealed class Mood
+        {
+            public readonly double[] CornerSpeed = Ones();  // apex speed factor
+            public readonly double[] Braking = Ones();      // braking force; lower brakes earlier and longer
+            public readonly double[] Exit = Ones();         // drive out of the corner; lower is a lazier throttle
+            public readonly double[] Shift = new double[Corners.Length]; // metres the apex moves (+ later, - earlier)
+
+            private static double[] Ones()
+            {
+                var a = new double[Corners.Length];
+                Array.Fill(a, 1.0);
+                return a;
+            }
+
+            /// <summary>
+            /// Every corner gets its own mistakes, big enough that the live traces visibly
+            /// wander off the reference: apexes (and with them the braking and throttle points)
+            /// move by up to 30 m, braking is softer or harder, apex speeds change by several
+            /// km/h, and the throttle comes in earlier or later.
+            /// </summary>
+            public static Mood Random(Random rng)
+            {
+                var m = new Mood();
+                for (int k = 0; k < Corners.Length; k++)
+                {
+                    m.CornerSpeed[k] = 0.88 + 0.16 * rng.NextDouble();
+                    m.Braking[k] = 0.6 + 0.5 * rng.NextDouble();
+                    m.Exit[k] = 0.55 + 0.5 * rng.NextDouble();
+                    m.Shift[k] = (rng.NextDouble() - 0.5) * 60;
+                }
+                return m;
+            }
+        }
+
         /// <summary>
         /// Fastest speed at each metre: corner limits, then braking (backward pass) and
         /// acceleration (forward pass). The track is a loop, so each pass runs twice around.
         /// </summary>
-        private static double[] BuildProfile(double cornerScale, double brakeScale)
+        private static double[] BuildProfile(Mood mood)
         {
             int n = (int)TrackLength;
             var v = new double[n];
+            var next = new int[n];   // corner the car is heading for
+            var last = new int[n];   // corner the car most recently passed the apex of
+            var since = new double[n];
             for (int i = 0; i < n; i++)
             {
                 double limit = TopSpeed;
-                foreach (var c in Corners)
+                double bestAhead = double.MaxValue, bestBehind = double.MaxValue;
+                for (int k = 0; k < Corners.Length; k++)
                 {
-                    double d = Math.Abs(Wrap(i - c.Pct * TrackLength));
-                    if (d < c.Length / 2) limit = Math.Min(limit, c.Speed * cornerScale * (1 + 0.15 * d / (c.Length / 2)));
+                    var c = Corners[k];
+                    double signed = Wrap(i - (c.Pct * TrackLength + mood.Shift[k]));
+                    double d = Math.Abs(signed);
+                    if (d < c.Length / 2) limit = Math.Min(limit, c.Speed * mood.CornerSpeed[k] * (1 + 0.15 * d / (c.Length / 2)));
+                    double ahead = signed <= 0 ? -signed : TrackLength - signed;
+                    double behind = signed >= 0 ? signed : TrackLength + signed;
+                    if (ahead < bestAhead) { bestAhead = ahead; next[i] = k; }
+                    if (behind < bestBehind) { bestBehind = behind; last[i] = k; }
                 }
+                since[i] = bestBehind;
                 v[i] = limit;
             }
 
-            double brake = MaxBrake * brakeScale;
             for (int k = 2 * n - 1; k >= 0; k--)
             {
                 int i = k % n, j = (i + 1) % n;
+                double brake = MaxBrake * mood.Braking[next[i]];
                 v[i] = Math.Min(v[i], Math.Sqrt(v[j] * v[j] + 2 * brake));
             }
             for (int k = 0; k < 2 * n; k++)
             {
                 int i = k % n, j = (i + n - 1) % n;
-                v[i] = Math.Min(v[i], Math.Sqrt(v[j] * v[j] + 2 * Drive(v[j])));
+                double drive = Drive(v[j]) * (since[i] < 150 ? mood.Exit[last[i]] : 1.0);
+                v[i] = Math.Min(v[i], Math.Sqrt(v[j] * v[j] + 2 * drive));
             }
             return v;
         }
