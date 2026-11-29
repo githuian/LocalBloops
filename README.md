@@ -7,9 +7,27 @@ service, and it has no NuGet dependencies (the irsdk reader is built in).
 
 > **iRacing must run in borderless or windowed mode.** Exclusive fullscreen draws over every other
 > window, so the overlay won't be visible. In iRacing, **Alt+Enter switches to exclusive fullscreen**, not
-> borderless. For borderless, use windowed mode with the border turned off. You can do that in Options → Graphics,
-> or with the sim closed set `fullScreen=0` and `border=0` in `Documents\iRacing\rendererDX11Monitor.ini`.
+> borderless. For borderless, use windowed mode with the border turned off (see below).
 > In borderless mode the sim makes itself always-on-top, so LocalBloops attaches the overlay to the sim window to stay above it.
+
+### Borderless iRacing settings
+
+A borderless window that is also **maximized** hides the overlay, so iRacing has to be un-maximized and sized to the
+screen instead. With iRacing **closed** (it rewrites the file when it exits), edit
+`Documents\iRacing\rendererDX11Monitor.ini` and set these lines, using your own monitor's resolution for the width and height:
+
+```ini
+fullScreen=0
+border=0
+windowedMaximized=0
+windowedXPos=0
+windowedYPos=0
+windowedWidth=1920
+windowedHeight=1080
+```
+
+The window then fills the screen with no border and covers the taskbar, and the overlay shows on top.
+Make a copy of the file before you change it so you can go back.
 
 ## Install
 
