@@ -36,11 +36,11 @@ namespace LocalBloops.Overlay
         private static readonly Pen CarPen = FrozenPen(Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF), 1.5);
         private static readonly Pen CenterPen = FrozenPen(Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF), 1);
         private static readonly Pen SpeedRef = FrozenPen(Color.FromArgb(0x70, 0x5A, 0xB4, 0xFF), 1.5);
-        private static readonly Pen SpeedLive = FrozenPen(Color.FromRgb(0x5A, 0xB4, 0xFF), 2.2);
+        private static readonly Pen SpeedLive = FrozenPen(Color.FromRgb(0x5A, 0xB4, 0xFF), 3.5);
         private static readonly Pen ThrottleRef = FrozenPen(Color.FromArgb(0x60, 0x2E, 0xCC, 0x55), 1.5);
-        private static readonly Pen ThrottleLive = FrozenPen(Color.FromRgb(0x2E, 0xE0, 0x5A), 2.2);
+        private static readonly Pen ThrottleLive = FrozenPen(Color.FromRgb(0x2E, 0xE0, 0x5A), 3.5);
         private static readonly Pen BrakeRef = FrozenPen(Color.FromArgb(0x60, 0xE8, 0x3A, 0x3A), 1.5);
-        private static readonly Pen BrakeLive = FrozenPen(Color.FromRgb(0xFF, 0x45, 0x45), 2.2);
+        private static readonly Pen BrakeLive = FrozenPen(Color.FromRgb(0xFF, 0x45, 0x45), 3.5);
 
         // Shading under the reference traces (Settings.FillReferenceTraces).
         private static readonly Brush SpeedFill = Frozen(new SolidColorBrush(Color.FromArgb(0x38, 0x5A, 0xB4, 0xFF)));
@@ -479,7 +479,7 @@ namespace LocalBloops.Overlay
 
         private static Pen FrozenPen(Color c, double thickness)
         {
-            var p = new Pen(new SolidColorBrush(c), thickness) { LineJoin = PenLineJoin.Round };
+            var p = new Pen(new SolidColorBrush(c), thickness) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
             p.Freeze();
             return p;
         }
