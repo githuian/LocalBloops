@@ -17,7 +17,12 @@ Download `LocalBloops-Setup-<version>.exe` from the
 [latest release](https://github.com/githuian/LocalBloops/releases/latest) and run it. It installs for your
 Windows user into `%LocalAppData%\Programs\LocalBloops` (no admin rights needed) and bundles .NET, so nothing
 else is required. The installer isn't code-signed, so SmartScreen may warn you: choose *More info → Run anyway*.
-Uninstall from Windows Settings → Apps. Your settings and saved laps in `%LocalAppData%\LocalBloops` are kept.
+Upgrading keeps your settings and saved laps in `%LocalAppData%\LocalBloops`. When they exist, the installer
+shows an *Existing settings* page where you can untick either one to start fresh. Unticked items are moved to a
+`backup-<date>` folder there, never deleted. Uninstall from Windows Settings → Apps. It asks whether to delete
+your settings and laps too, and the default is to keep them. For silent installs, `/RESETSETTINGS` and
+`/RESETLAPS` reset settings or laps on install, and `/DELETESETTINGS` deletes them on uninstall. Without these
+switches, everything is kept.
 
 ### Making a release
 

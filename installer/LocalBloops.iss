@@ -64,9 +64,128 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait pos
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im {#AppExe}"; Flags: runhidden; RunOnceId: "StopLocalBloops"
 
 [Code]
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+{ Settings live outside the install folder, in %LocalAppData%\LocalBloops (the same folder the app
+  uses), so installs and upgrades never touch them unless the user asks:
+  - Install/upgrade: an "Existing settings" page (only when there are settings) with "keep" ticked
+    by default. Anything not kept is moved to a backup folder, never deleted.
+    Silent installs keep everything unless /RESETSETTINGS or /RESETLAPS is passed.
+  - Uninstall: asks whether to delete settings and laps too (default No).
+    Silent uninstalls keep them unless /DELETESETTINGS is passed. }
+
+var
+  KeepPage: TInputOptionWizardPage;
+
+function DataDir(): String;
 begin
+  Result := ExpandConstant('{localappdata}\{#AppName}');
+end;
+
+function SettingsExist(): Boolean;
+begin
+  Result := FileExists(DataDir() + '\settings.json');
+end;
+
+function LapsExist(): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := FindFirst(DataDir() + '\laps\*.json', FindRec);
+  if Result then
+    FindClose(FindRec);
+end;
+
+function HasSwitch(const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/' + Name) = 0 then
+      Result := True;
+end;
+
+procedure InitializeWizard();
+begin
+  KeepPage := CreateInputOptionPage(wpSelectTasks,
+    'Existing settings',
+    'LocalBloops found settings from an earlier install.',
+    'Choose what to keep. Anything you untick is moved to a backup folder in ' + DataDir() +
+    ', not deleted.',
+    False, False);
+  KeepPage.Add('Keep my settings (overlay position and size per car, display options, Garage 61 links)');
+  KeepPage.Add('Keep my saved personal-best laps');
+  KeepPage.Values[0] := True;
+  KeepPage.Values[1] := True;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = KeepPage.ID) and not SettingsExist() and not LapsExist();
+end;
+
+function KeepSettings(): Boolean;
+begin
+  if WizardSilent() then
+    Result := not HasSwitch('RESETSETTINGS')
+  else
+    Result := KeepPage.Values[0];
+end;
+
+function KeepLaps(): Boolean;
+begin
+  if WizardSilent() then
+    Result := not HasSwitch('RESETLAPS')
+  else
+    Result := KeepPage.Values[1];
+end;
+
+procedure MoveToBackup(const Source, BackupDir, Name: String);
+begin
+  ForceDirectories(BackupDir);
+  if RenameFile(Source, BackupDir + '\' + Name) then
+    Log('Moved ' + Source + ' to ' + BackupDir)
+  else
+    Log('Could not move ' + Source + ' to ' + BackupDir);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  BackupDir: String;
+begin
+  { ssInstall runs after a running LocalBloops has been closed, so it can't save over the reset. }
+  if CurStep <> ssInstall then
+    Exit;
+  BackupDir := DataDir() + '\backup-' + GetDateTimeString('yyyymmdd-hhnnss', #0, #0);
+  if SettingsExist() and not KeepSettings() then
+    MoveToBackup(DataDir() + '\settings.json', BackupDir, 'settings.json');
+  if LapsExist() and not KeepLaps() then
+    MoveToBackup(DataDir() + '\laps', BackupDir, 'laps');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DeleteData: Boolean;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+
   { The startup entry may have been added from the tray menu rather than by this installer. }
-  if CurUninstallStep = usPostUninstall then
-    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
+
+  if not DirExists(DataDir()) then
+    Exit;
+  if UninstallSilent() then
+    DeleteData := HasSwitch('DELETESETTINGS')
+  else
+    DeleteData := MsgBox('Also delete your LocalBloops settings and saved laps?' + #13#10#13#10 +
+      DataDir() + #13#10#13#10 +
+      'Choose No to keep them for a later reinstall.',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  if DeleteData then
+  begin
+    if DelTree(DataDir(), True, True, True) then
+      Log('Deleted ' + DataDir())
+    else
+      Log('Could not fully delete ' + DataDir());
+  end;
 end;

@@ -14,6 +14,8 @@ namespace LocalBloops
         private readonly SD.Icon _iconImage;
         private readonly IntPtr _hIcon;
         private readonly WF.ToolStripMenuItem _status;
+        private readonly WF.ToolStripMenuItem _track;
+        private readonly WF.ToolStripMenuItem _car;
         private readonly WF.ToolStripMenuItem _reference;
         private readonly WF.ToolStripMenuItem _unlock;
         private readonly WF.ToolStripMenuItem _hide;
@@ -31,6 +33,8 @@ namespace LocalBloops
             _controller = controller;
 
             _status = new WF.ToolStripMenuItem { Enabled = false };
+            _track = new WF.ToolStripMenuItem { Enabled = false };
+            _car = new WF.ToolStripMenuItem { Enabled = false };
             _reference = new WF.ToolStripMenuItem { Enabled = false };
             _unlock = new WF.ToolStripMenuItem("Unlock overlay", null, (_, _) => _controller.ToggleOverlayUnlocked()) { ShortcutKeyDisplayString = "Ctrl+Shift+L" };
             _hide = new WF.ToolStripMenuItem("Hide overlay", null, (_, _) => _controller.ToggleOverlayVisible()) { ShortcutKeyDisplayString = "Ctrl+Shift+H" };
@@ -55,6 +59,8 @@ namespace LocalBloops
             var menu = new WF.ContextMenuStrip();
             menu.Items.Add(new WF.ToolStripMenuItem(AppVersion.Label) { Enabled = false });
             menu.Items.Add(_status);
+            menu.Items.Add(_track);
+            menu.Items.Add(_car);
             menu.Items.Add(_reference);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(_garage61Search);
@@ -91,9 +97,19 @@ namespace LocalBloops
         public void Refresh()
         {
             var session = _controller.Session;
-            _status.Text = !_controller.Connected
-                ? "iRacing: not connected"
-                : session != null && session.HasCombo ? Truncate(session.Describe(), 60) : "iRacing: connected";
+            bool hasCombo = session != null && session.HasCombo;
+            _status.Text = _controller.Connected
+                ? "iRacing: in a session"
+                : hasCombo ? "iRacing: not connected (last session below)" : "iRacing: not connected";
+
+            // Track and car on their own lines so long names don't push the car off the end.
+            // Kept after the session ends so you can still see which combo the overlay is set up for.
+            _track.Visible = _car.Visible = hasCombo;
+            if (hasCombo)
+            {
+                _track.Text = "Track: " + MenuText(Truncate(session!.TrackFullName, 70));
+                _car.Text = "Car: " + MenuText(Truncate(session.CarScreenName.Length > 0 ? session.CarScreenName : session.CarPath, 70));
+            }
 
             var r = _controller.Reference;
             _reference.Text = r != null ? $"Ref: {LapData.FormatLapTime(r.Lap.LapTime)} ({Truncate(r.Label, 40)})" : "Ref: none";
@@ -133,6 +149,9 @@ namespace LocalBloops
         }
 
         private static string Truncate(string s, int max) => s.Length <= max ? s : s.Substring(0, max - 1) + "…";
+
+        /// <summary>"&" would become a mnemonic underline in menu text, so double it.</summary>
+        private static string MenuText(string s) => s.Replace("&", "&&");
 
         /// <summary>A small drawn icon so we don't need to ship a resource.</summary>
         private static (SD.Icon, IntPtr) CreateIcon()
