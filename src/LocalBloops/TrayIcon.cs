@@ -119,7 +119,12 @@ namespace LocalBloops
             if (hasCombo)
             {
                 _track.Text = "Track: " + MenuText(Truncate(session!.TrackFullName, 70));
-                _car.Text = "Car: " + MenuText(Truncate(session.CarScreenName.Length > 0 ? session.CarScreenName : session.CarPath, 70));
+                var b = _controller.Settings.GetCarBounds(session.CarPath);
+                string position = b != null
+                    ? $"overlay at {b.Left:0},{b.Top:0}, {b.Width:0}×{b.Height:0}"
+                    : "no saved overlay position";
+                _car.Text = "Car: " + MenuText(Truncate(session.CarScreenName.Length > 0 ? session.CarScreenName : session.CarPath, 70))
+                    + " · " + position;
             }
 
             var r = _controller.Reference;

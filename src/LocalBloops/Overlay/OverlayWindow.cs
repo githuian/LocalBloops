@@ -118,13 +118,15 @@ namespace LocalBloops.Overlay
         /// <summary>
         /// Switches to the car's saved position and size. A car without saved bounds keeps the
         /// overlay where it is; moving or resizing it then saves bounds for that car.
+        /// Returns true when a saved layout was applied, false when the car has none, and null
+        /// when the car didn't change.
         /// </summary>
-        public void ApplyCar(string? carPath)
+        public bool? ApplyCar(string? carPath)
         {
             if (string.Equals(carPath, _carPath, StringComparison.Ordinal))
             {
                 Log.Info($"ApplyCar '{carPath}': already on this car, nothing to do");
-                return;
+                return null;
             }
             if (_saveTimer.IsEnabled)
             {
@@ -139,7 +141,7 @@ namespace LocalBloops.Overlay
             if (b == null)
             {
                 Log.Info($"ApplyCar '{previous}' -> '{carPath}': no saved layout, staying at {Left:0},{Top:0} {Width:0}x{Height:0}");
-                return;
+                return false;
             }
             _applyingBounds = true;
             try
@@ -147,6 +149,7 @@ namespace LocalBloops.Overlay
                 SetBoundsFrom(b);
                 EnsureOnScreen();
                 Log.Info($"ApplyCar '{previous}' -> '{carPath}': moved to {Left:0},{Top:0} {Width:0}x{Height:0}");
+                return true;
             }
             finally
             {

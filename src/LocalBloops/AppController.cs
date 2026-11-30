@@ -217,10 +217,16 @@ namespace LocalBloops
             if (!string.IsNullOrEmpty(info.CarPath) && old?.CarPath != info.CarPath)
             {
                 var car = info.CarPath;
+                var carName = info.CarScreenName.Length > 0 ? info.CarScreenName : car;
                 Ui(() =>
                 {
                     if (_overlay == null) Log.Info($"Car changed to '{car}' but there's no overlay window");
-                    _overlay?.ApplyCar(car);
+                    var applied = _overlay?.ApplyCar(car);
+                    if (applied == true)
+                        _tray?.Notify("Overlay position loaded", $"Using your saved overlay position and size for {carName}.");
+                    else if (applied == false)
+                        _tray?.Notify("No saved overlay position",
+                            $"{carName} has no saved position yet. Unlock the overlay (Ctrl+Shift+L) and move it to save one for this car.");
                 });
             }
             if (old?.ComboKey == info.ComboKey) return;
