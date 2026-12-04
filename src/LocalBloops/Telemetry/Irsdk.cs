@@ -34,6 +34,8 @@ namespace LocalBloops.Telemetry
         public const int MaxBufs = 4;
         public const int VarBufOffset = 48;
         public const int VarBufSize = 16;
+        /// <summary>Byte offset of sessionInfoUpdate, the counter the sim bumps after rewriting the session text.</summary>
+        public const int SessionInfoUpdateOffset = 12;
 
         public int Ver;
         public int Status;

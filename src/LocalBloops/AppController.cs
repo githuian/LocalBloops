@@ -113,7 +113,11 @@ namespace LocalBloops
             if (_overlay?.HotkeyError != null) _tray.Notify("Hotkey unavailable", _overlay.HotkeyError);
 
             _live.ConnectionChanged += c => { if (!_demoMode) OnConnectionChanged(c); };
-            _live.SessionInfoChanged += s => { _liveSession = s; if (!_demoMode) OnSessionInfoChanged(s); };
+            _live.SessionInfoChanged += s =>
+            {
+                if (s.HasCombo || _liveSession == null || !_liveSession.HasCombo) _liveSession = s;
+                if (!_demoMode) OnSessionInfoChanged(s);
+            };
             _live.FrameReceived += f => { if (!_demoMode) OnFrame(f); };
             _demo.ConnectionChanged += c => { if (_demoMode) OnConnectionChanged(c); };
             _demo.SessionInfoChanged += s => { if (_demoMode) OnSessionInfoChanged(s); };
@@ -211,6 +215,16 @@ namespace LocalBloops
         private void OnSessionInfoChanged(SessionInfo info)
         {
             var old = _session;
+
+            // A session text without our car or track is incomplete, not a change of car: acting on it
+            // would drop the per-car settings (speed chart, overlay position) and reset the lap in
+            // progress. Keep the last good session until a complete one arrives.
+            if (!info.HasCombo && old != null && old.HasCombo)
+            {
+                Log.Info($"Ignoring incomplete session info (car '{info.CarPath}' track '{info.TrackId}'); keeping car '{old.CarPath}' track '{old.TrackId}'");
+                return;
+            }
+
             _session = info;
             if (old?.CarPath != info.CarPath || old?.TrackId != info.TrackId)
                 Log.Info($"Session: car '{info.CarPath}' track '{info.TrackId}' (was car '{old?.CarPath}' track '{old?.TrackId}')");

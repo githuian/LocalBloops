@@ -111,8 +111,20 @@ namespace LocalBloops.Telemetry
                 {
                     var sb = new byte[h.SessionInfoLen];
                     view.ReadArray(h.SessionInfoOffset, sb, 0, sb.Length);
-                    lastSessionUpdate = h.SessionInfoUpdate;
-                    SessionInfoChanged?.Invoke(SessionInfo.Parse(Bytes.SessionString(sb)));
+
+                    // The sim rewrites the session text in place (results change every lap). If its
+                    // update counter moved while we copied, the copy may mix old and new text, so drop
+                    // it and read again on the next tick rather than act on a half-written session.
+                    int updateAfter = view.ReadInt32(IrsdkHeader.SessionInfoUpdateOffset);
+                    if (updateAfter != h.SessionInfoUpdate)
+                    {
+                        Log.Info($"Session info changed while reading (update {h.SessionInfoUpdate} -> {updateAfter}); reading again");
+                    }
+                    else
+                    {
+                        lastSessionUpdate = h.SessionInfoUpdate;
+                        SessionInfoChanged?.Invoke(SessionInfo.Parse(Bytes.SessionString(sb)));
+                    }
                 }
 
                 if (h.BufLen <= 0) continue;
