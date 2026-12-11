@@ -94,6 +94,12 @@ namespace LocalBloops
         /// <summary>Garage 61 CSV used as the reference; reloaded on startup.</summary>
         public string? Garage61Reference { get; set; }
 
+        /// <summary>Garage61Reference was chosen by the auto-pick (so a faster download may replace it).</summary>
+        public bool Garage61ReferenceAutoPicked { get; set; }
+
+        /// <summary>On joining a track/car, use the fastest matching Garage 61 CSV in Downloads.</summary>
+        public bool AutoPickGarage61 { get; set; } = true;
+
         /// <summary>Garage 61 track IDs saved from search links, keyed by iRacing TrackID.</summary>
         public Dictionary<string, int> Garage61Tracks { get; set; } = new Dictionary<string, int>();
 

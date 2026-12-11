@@ -27,6 +27,7 @@ namespace LocalBloops
         private readonly WF.ToolStripMenuItem _outsideSession;
         private readonly WF.ToolStripMenuItem _garage61Search;
         private readonly WF.ToolStripMenuItem _garage61Save;
+        private readonly WF.ToolStripMenuItem _garage61AutoPick;
         private readonly WF.ToolStripMenuItem _demo;
         private readonly WF.ToolStripMenuItem _fill;
 
@@ -61,6 +62,9 @@ namespace LocalBloops
             _garage61Search = new WF.ToolStripMenuItem("Open Garage 61 search", null, (_, _) => _controller.OpenGarage61Search());
             _garage61Save = new WF.ToolStripMenuItem("Save Garage 61 link for this track/car (from clipboard)", null, (_, _) => _controller.SaveGarage61LinkFromClipboard());
 
+            _garage61AutoPick = new WF.ToolStripMenuItem("Auto-pick fastest Garage 61 lap from Downloads", null,
+                (_, _) => { _controller.SetAutoPickGarage61(!_controller.Settings.AutoPickGarage61); Refresh(); });
+
             var menu = new WF.ContextMenuStrip();
             menu.Items.Add(new WF.ToolStripMenuItem(AppVersion.Label) { Enabled = false });
             menu.Items.Add(_status);
@@ -71,6 +75,8 @@ namespace LocalBloops
             menu.Items.Add(_garage61Search);
             menu.Items.Add(_garage61Save);
             menu.Items.Add(new WF.ToolStripMenuItem("Load reference from Garage 61 CSV…", null, (_, _) => _controller.BrowseForGarage61Csv()));
+            menu.Items.Add(new WF.ToolStripMenuItem("Pick fastest Garage 61 lap now", null, (_, _) => _controller.PickFastestGarage61Now()));
+            menu.Items.Add(_garage61AutoPick);
             menu.Items.Add(new WF.ToolStripMenuItem("Load reference from .ibt…", null, (_, _) => _controller.BrowseForIbt()));
             menu.Items.Add(new WF.ToolStripMenuItem("Use my best lap", null, (_, _) => _controller.UseBestLap()));
             menu.Items.Add(new WF.ToolStripMenuItem("Use last lap", null, (_, _) => _controller.UseLastLap()));
@@ -134,6 +140,7 @@ namespace LocalBloops
             _hide.Text = _controller.OverlayVisible ? "Hide overlay" : "Show overlay";
             _mph.Checked = _controller.Settings.UseMph;
             _speedChart.Checked = _controller.ShowSpeedChart;
+            _garage61AutoPick.Checked = _controller.Settings.AutoPickGarage61;
             _offTrack.Checked = _controller.Settings.OffTrackInvalidatesLap;
             _startup.Checked = StartupRegistration.IsEnabled;
             _pinnable.Checked = _controller.Settings.PinnableWindow;

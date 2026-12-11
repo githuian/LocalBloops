@@ -21,16 +21,20 @@ namespace LocalBloops
 
     public sealed class ReferenceLap
     {
-        public ReferenceLap(LapData lap, ReferenceKind kind, string label)
+        public ReferenceLap(LapData lap, ReferenceKind kind, string label, bool autoPicked = false)
         {
             Lap = lap;
             Kind = kind;
             Label = label;
+            AutoPicked = autoPicked;
         }
 
         public LapData Lap { get; }
         public ReferenceKind Kind { get; }
         public string Label { get; }
+
+        /// <summary>Chosen by the Garage 61 auto-pick rather than by the user.</summary>
+        public bool AutoPicked { get; }
     }
 
     /// <summary>Everything the overlay needs for one frame, captured in one go.</summary>
@@ -131,7 +135,7 @@ namespace LocalBloops
             if (ibt != null) LoadReferenceFromIbt(ibt);
             else if (csv != null) LoadReferenceFromGarage61Csv(csv);
             else if (!string.IsNullOrEmpty(Settings.Garage61Reference) && File.Exists(Settings.Garage61Reference))
-                LoadReferenceFromGarage61Csv(Settings.Garage61Reference, quiet: true);
+                LoadReferenceFromGarage61Csv(Settings.Garage61Reference, quiet: true, autoPicked: Settings.Garage61ReferenceAutoPicked);
         }
 
         /// <summary>
@@ -249,17 +253,96 @@ namespace LocalBloops
             _last = null;
             _best = LapStore.Load(info.ComboKey);
 
-            // A Garage 61 lap has no iRacing combo key, and the user picked it on purpose: keep it.
+            // A Garage 61 lap the user loaded has no iRacing combo key, and was picked on purpose: keep
+            // it. One the auto-pick chose belonged to the previous combo, so it goes like any other.
             var current = _reference;
-            if (current == null || (current.Kind != ReferenceKind.Garage61 && current.Lap.ComboKey != info.ComboKey))
+            bool manualGarage61 = current != null && current.Kind == ReferenceKind.Garage61 && !current.AutoPicked;
+            if (current == null || (!manualGarage61 && current.Lap.ComboKey != info.ComboKey))
             {
                 _reference = _best != null ? new ReferenceLap(_best, ReferenceKind.PersonalBest, PbLabel) : null;
             }
+
+            bool autoPick = Settings.AutoPickGarage61 && !_demoMode && info.HasCombo;
             Ui(() =>
             {
                 _tray?.Refresh();
-                WarnIfTrackMismatch();
+                if (autoPick) AutoPickGarage61(info, userAsked: false);
+                else WarnIfTrackMismatch();
             });
+        }
+
+        // ---- Garage 61 auto-pick ----
+
+        /// <summary>
+        /// Looks in Downloads for the fastest Garage 61 export of this track/car and makes it the
+        /// reference. A Garage 61 lap the user loaded by hand for this track wins over the auto-pick,
+        /// unless the user asked for the pick (tray menu).
+        /// </summary>
+        private void AutoPickGarage61(SessionInfo session, bool userAsked)
+        {
+            string folder = Garage61AutoPick.DefaultFolder;
+            Task.Run(() => Garage61AutoPick.FindFastest(folder, session)).ContinueWith(t => Ui(() =>
+            {
+                if (t.IsFaulted)
+                {
+                    Log.Error("Garage 61 auto-pick failed", t.Exception?.GetBaseException());
+                    if (userAsked) _tray?.Notify("Couldn't pick a Garage 61 lap", t.Exception?.GetBaseException().Message ?? "Unknown error");
+                    return;
+                }
+                // The session may have moved on while the files were read.
+                if (_demoMode || _session?.ComboKey != session.ComboKey) return;
+
+                var pick = t.Result;
+                if (pick == null)
+                {
+                    if (userAsked)
+                        _tray?.Notify("No Garage 61 lap found",
+                            $"No Garage 61 CSV in {folder} matches {session.Describe()}. Download one from Garage 61 first.");
+                    WarnIfTrackMismatch();
+                    return;
+                }
+
+                var current = _reference;
+                if (!userAsked && current != null && current.Kind == ReferenceKind.Garage61 && !current.AutoPicked
+                    && TrackLengthMatches(current.Lap, session))
+                {
+                    Log.Info("Garage 61 auto-pick: keeping the Garage 61 lap loaded by hand for this track");
+                    return;
+                }
+
+                bool same = current != null && current.Kind == ReferenceKind.Garage61
+                    && string.Equals(Settings.Garage61Reference, pick.Path, StringComparison.OrdinalIgnoreCase);
+                ApplyGarage61(pick.Result, pick.Path, autoPicked: true);
+                if (!same || userAsked)
+                {
+                    var lap = pick.Result.Lap;
+                    _tray?.Notify("Garage 61 lap picked",
+                        $"{LapData.FormatLapTime(lap.LapTime)} · {Garage61Driver(pick.Result, pick.Path)} · fastest of {pick.Matches} matching download(s)");
+                }
+            }), TaskScheduler.Default);
+        }
+
+        private static bool TrackLengthMatches(LapData lap, SessionInfo s) =>
+            s.TrackLengthMeters <= 0 || lap.TrackLengthMeters <= 0
+            || Math.Abs(lap.TrackLengthMeters - s.TrackLengthMeters) / s.TrackLengthMeters <= 0.03;
+
+        public void PickFastestGarage61Now()
+        {
+            var s = _session;
+            if (!_connected || s == null || !s.HasCombo)
+            {
+                _tray?.Notify("Not in a session", "Join a session so LocalBloops knows the track and car to look for.");
+                return;
+            }
+            AutoPickGarage61(s, userAsked: true);
+        }
+
+        public void SetAutoPickGarage61(bool on)
+        {
+            Settings.AutoPickGarage61 = on;
+            Settings.Save();
+            var s = _session;
+            if (on && _connected && !_demoMode && s != null && s.HasCombo) AutoPickGarage61(s, userAsked: false);
         }
 
         /// <summary>A Garage 61 reference for another track would give a meaningless delta.</summary>
@@ -446,7 +529,7 @@ namespace LocalBloops
             if (dlg.ShowDialog() == true) LoadReferenceFromGarage61Csv(dlg.FileName);
         }
 
-        public void LoadReferenceFromGarage61Csv(string path, bool quiet = false)
+        public void LoadReferenceFromGarage61Csv(string path, bool quiet = false, bool autoPicked = false)
         {
             Task.Run(() => Garage61Csv.Load(path)).ContinueWith(t => Ui(() =>
             {
@@ -461,25 +544,37 @@ namespace LocalBloops
 
                 var result = t.Result;
                 var lap = result.Lap;
-                string who = result.Driver.Length > 0 ? result.Driver : Path.GetFileNameWithoutExtension(path);
-                var loaded = new ReferenceLap(lap, ReferenceKind.Garage61, "G61 " + who);
                 // The startup reload can finish after demo mode started: keep it for when the demo ends.
                 if (quiet && _demoMode)
                 {
-                    _referenceBeforeDemo = loaded;
+                    _referenceBeforeDemo = MakeGarage61Reference(result, path, autoPicked);
                     return;
                 }
-                _reference = loaded;
-                Settings.Garage61Reference = path;
-                Settings.Save();
-                _tray?.Refresh();
+                ApplyGarage61(result, path, autoPicked);
                 if (!quiet)
                 {
                     _tray?.Notify("Garage 61 reference loaded",
-                        $"{LapData.FormatLapTime(lap.LapTime)} · {who} · {lap.TrackName}");
+                        $"{LapData.FormatLapTime(lap.LapTime)} · {Garage61Driver(result, path)} · {lap.TrackName}");
                 }
                 WarnIfTrackMismatch();
             }), TaskScheduler.Default);
+        }
+
+        private static string Garage61Driver(Garage61Csv.Result result, string path) =>
+            result.Driver.Length > 0 ? result.Driver : Path.GetFileNameWithoutExtension(path);
+
+        private static ReferenceLap MakeGarage61Reference(Garage61Csv.Result result, string path, bool autoPicked) =>
+            new ReferenceLap(result.Lap, ReferenceKind.Garage61,
+                "G61 " + Garage61Driver(result, path) + (autoPicked ? " (auto)" : ""), autoPicked);
+
+        /// <summary>Makes a loaded Garage 61 lap the reference and remembers it for the next start.</summary>
+        private void ApplyGarage61(Garage61Csv.Result result, string path, bool autoPicked)
+        {
+            _reference = MakeGarage61Reference(result, path, autoPicked);
+            Settings.Garage61Reference = path;
+            Settings.Garage61ReferenceAutoPicked = autoPicked;
+            Settings.Save();
+            _tray?.Refresh();
         }
 
         /// <summary>Picking another reference means the Garage 61 lap shouldn't come back on restart.</summary>

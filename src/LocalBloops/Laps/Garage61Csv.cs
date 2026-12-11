@@ -199,7 +199,7 @@ namespace LocalBloops.Laps
             return 2 * R * Math.Asin(Math.Min(1, Math.Sqrt(a)));
         }
 
-        private sealed class FileMeta
+        internal sealed class FileMeta
         {
             public string Driver = "";
             public string Car = "";
@@ -208,7 +208,7 @@ namespace LocalBloops.Laps
         }
 
         /// <summary>"Garage 61 - {driver} - {car} - {track} - {mm.ss.fff} - {id}"</summary>
-        private static FileMeta ParseFileName(string name)
+        internal static FileMeta ParseFileName(string name)
         {
             var meta = new FileMeta();
             var parts = name.Split(" - ");
