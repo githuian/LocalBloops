@@ -19,6 +19,11 @@ installer script in `installer/`, helper scripts in `tools/`. See README.md for 
 3. The tag runs `.github/workflows/release.yml`, which builds the installer and publishes a GitHub release with
    `LocalBloops-Setup-X.Y.Z.exe`. Watch it with `gh run watch` and check the asset is attached.
 
+The app's update check (`Updater.cs`) reads `releases/latest` from the public GitHub API without a token, so the
+repo must stay public and the asset name must stay `LocalBloops-Setup-*.exe`. It runs the installer with
+`/SILENT /RELAUNCH`; `installer/LocalBloops.iss` restarts the app on `/RELAUNCH`. To try the update flow, build
+with an older version (`dotnet build -c Debug -p:Version=0.0.1`); the check runs 15 s after startup.
+
 ### Version numbers
 
 Choose the bump from what changed since the last tag (`git log vLAST..HEAD`):

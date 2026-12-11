@@ -30,6 +30,10 @@ namespace LocalBloops
         private readonly WF.ToolStripMenuItem _garage61AutoPick;
         private readonly WF.ToolStripMenuItem _demo;
         private readonly WF.ToolStripMenuItem _fill;
+        private readonly WF.ToolStripMenuItem _installUpdate;
+        private readonly WF.ToolStripMenuItem _checkUpdates;
+        private readonly WF.ToolStripMenuItem _autoUpdates;
+        private Action? _balloonClick;
 
         public TrayIcon(AppController controller)
         {
@@ -65,8 +69,15 @@ namespace LocalBloops
             _garage61AutoPick = new WF.ToolStripMenuItem("Auto-pick fastest Garage 61 lap from Downloads", null,
                 (_, _) => { _controller.SetAutoPickGarage61(!_controller.Settings.AutoPickGarage61); Refresh(); });
 
+            _installUpdate = new WF.ToolStripMenuItem("Install update", null, (_, _) => _controller.PromptInstallUpdate()) { Visible = false };
+            _installUpdate.Font = new SD.Font(_installUpdate.Font, SD.FontStyle.Bold);
+            _checkUpdates = new WF.ToolStripMenuItem("Check for updates now", null, (_, _) => _controller.CheckForUpdates(manual: true));
+            _autoUpdates = new WF.ToolStripMenuItem("Check for updates automatically", null,
+                (_, _) => { _controller.SetCheckForUpdates(!_controller.Settings.CheckForUpdates); Refresh(); });
+
             var menu = new WF.ContextMenuStrip();
             menu.Items.Add(new WF.ToolStripMenuItem(AppVersion.Label) { Enabled = false });
+            menu.Items.Add(_installUpdate);
             menu.Items.Add(_status);
             menu.Items.Add(_track);
             menu.Items.Add(_car);
@@ -92,6 +103,9 @@ namespace LocalBloops
             menu.Items.Add(_startup);
             menu.Items.Add(_demo);
             menu.Items.Add(new WF.ToolStripSeparator());
+            menu.Items.Add(_checkUpdates);
+            menu.Items.Add(_autoUpdates);
+            menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(new WF.ToolStripMenuItem("Open laps folder", null, (_, _) => _controller.OpenLapsFolder()));
             menu.Items.Add(new WF.ToolStripMenuItem("Exit", null, (_, _) => _controller.Exit()));
             menu.Opening += (_, _) => Refresh();
@@ -104,6 +118,12 @@ namespace LocalBloops
                 Visible = true,
             };
             _icon.DoubleClick += (_, _) => _controller.ToggleOverlayVisible();
+            _icon.BalloonTipClicked += (_, _) =>
+            {
+                var click = _balloonClick;
+                _balloonClick = null;
+                click?.Invoke();
+            };
             Refresh();
         }
 
@@ -152,13 +172,21 @@ namespace LocalBloops
                 : "Open Garage 61 search";
             _garage61Save.Visible = inSession;
 
+            var update = _controller.AvailableUpdate;
+            _installUpdate.Visible = update != null;
+            if (update != null) _installUpdate.Text = $"Install update {update.VersionText}…";
+            _installUpdate.Enabled = _checkUpdates.Enabled = !_controller.UpdateBusy;
+            _autoUpdates.Checked = _controller.Settings.CheckForUpdates;
+
             string tip = "LocalBloops — " + (_controller.Connected ? "connected" : "waiting for iRacing");
             _icon.Text = Truncate(tip, 63);
         }
 
-        public void Notify(string title, string text)
+        /// <param name="onClick">Runs if the user clicks this notification.</param>
+        public void Notify(string title, string text, Action? onClick = null)
         {
-            _icon.ShowBalloonTip(3000, title, text, WF.ToolTipIcon.Info);
+            _balloonClick = onClick;
+            _icon.ShowBalloonTip(onClick != null ? 10000 : 3000, title, text, WF.ToolTipIcon.Info);
             Refresh();
         }
 

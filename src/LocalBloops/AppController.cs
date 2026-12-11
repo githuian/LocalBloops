@@ -92,6 +92,10 @@ namespace LocalBloops
         private OverlayWindow? _overlay;
         private TrayIcon? _tray;
         private bool _disposed;
+        private UpdateInfo? _update;
+        private bool _updateNoticePending;
+        private bool _updateBusy;
+        private DispatcherTimer? _updateTimer;
 
         public AppController(Dispatcher ui)
         {
@@ -136,6 +140,119 @@ namespace LocalBloops
             else if (csv != null) LoadReferenceFromGarage61Csv(csv);
             else if (!string.IsNullOrEmpty(Settings.Garage61Reference) && File.Exists(Settings.Garage61Reference))
                 LoadReferenceFromGarage61Csv(Settings.Garage61Reference, quiet: true, autoPicked: Settings.Garage61ReferenceAutoPicked);
+
+            // First check shortly after startup, then twice a day for copies left running.
+            _updateTimer = new DispatcherTimer(DispatcherPriority.Background, _ui) { Interval = TimeSpan.FromSeconds(15) };
+            _updateTimer.Tick += (_, _) =>
+            {
+                _updateTimer.Interval = TimeSpan.FromHours(12);
+                if (Settings.CheckForUpdates) CheckForUpdates(manual: false);
+            };
+            _updateTimer.Start();
+        }
+
+        public UpdateInfo? AvailableUpdate => _update;
+        public bool UpdateBusy => _updateBusy;
+
+        public void SetCheckForUpdates(bool on)
+        {
+            Settings.CheckForUpdates = on;
+            Settings.Save();
+            if (on) CheckForUpdates(manual: false);
+        }
+
+        /// <summary>
+        /// Asks GitHub for the latest release. Automatic checks only notify (never a dialog), and wait
+        /// until you're out of an iRacing session; a manual check always reports what it found.
+        /// </summary>
+        public async void CheckForUpdates(bool manual)
+        {
+            if (_updateBusy || _disposed) return;
+            _updateBusy = true;
+            try
+            {
+                var found = await Updater.CheckAsync();
+                if (_disposed) return;
+                bool isNew = found != null && found.Version != _update?.Version;
+                _update = found;
+                Log.Info(found != null ? $"Update available: {found.VersionText}" : $"No update (running {AppVersion.Version})");
+                if (found == null)
+                {
+                    if (manual) _tray?.Notify("LocalBloops is up to date", $"You have the latest version, {AppVersion.Version}.");
+                }
+                else if (manual)
+                {
+                    PromptInstallUpdate();
+                }
+                else if (isNew)
+                {
+                    _updateNoticePending = true;
+                    if (!_connected || _demoMode) ShowPendingUpdateNotice();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Update check failed", ex);
+                if (manual) _tray?.Notify("Couldn't check for updates", ex.Message);
+            }
+            finally
+            {
+                _updateBusy = false;
+                _tray?.Refresh();
+            }
+        }
+
+        private void ShowPendingUpdateNotice()
+        {
+            if (!_updateNoticePending || _update == null) return;
+            _updateNoticePending = false;
+            _tray?.Notify($"LocalBloops {_update.VersionText} is available",
+                $"You have {AppVersion.Version}. Click here, or tray → Install update, to install it.",
+                PromptInstallUpdate);
+        }
+
+        public void PromptInstallUpdate()
+        {
+            var u = _update;
+            if (u == null || _updateBusy) return;
+            string debug = AppVersion.IsDebug ? "\n\nThis is a Debug build: the update installs over the regular installed copy." : "";
+            var answer = MessageBox.Show(
+                $"LocalBloops {u.VersionText} is available (you have {AppVersion.Version}).\n\n" +
+                "Install it now? LocalBloops closes, installs the update and starts again. " +
+                "Your settings and saved laps are kept.\n\n" +
+                $"Yes: download ({u.Size / 1048576.0:0} MB) and install\n" +
+                "No: not now\n" +
+                "Cancel: open the release notes" + debug,
+                "LocalBloops update", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.No);
+            if (answer == MessageBoxResult.Yes) InstallUpdate(u);
+            else if (answer == MessageBoxResult.Cancel) OpenUrl(u.PageUrl);
+        }
+
+        private async void InstallUpdate(UpdateInfo u)
+        {
+            _updateBusy = true;
+            _tray?.Notify($"Downloading LocalBloops {u.VersionText}", "LocalBloops restarts by itself when the update is installed.");
+            try
+            {
+                string path = await Updater.DownloadAsync(u);
+                if (_disposed) return;
+                Log.Info($"Starting installer {path} and exiting");
+                Updater.RunInstaller(path);
+                Exit();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Update download/install failed", ex);
+                _updateBusy = false;
+                _tray?.Notify("Update failed", ex.Message + " You can download it from the releases page instead.");
+                _tray?.Refresh();
+            }
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Error("Couldn't open " + url, ex); }
         }
 
         /// <summary>
@@ -212,6 +329,7 @@ namespace LocalBloops
             Ui(() =>
             {
                 RefreshOverlayVisibility();
+                if (!connected) ShowPendingUpdateNotice();
                 _tray?.Refresh();
             });
         }
@@ -717,6 +835,7 @@ namespace LocalBloops
         {
             if (_disposed) return;
             _disposed = true;
+            _updateTimer?.Stop();
             _demoMode = false;
             _demo.Dispose();
             _live.Dispose();

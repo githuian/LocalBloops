@@ -59,6 +59,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+; The app's "Install update" runs this installer with /SILENT /RELAUNCH and exits; start the new version.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: RelaunchAfterSilentUpdate
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im {#AppExe}"; Flags: runhidden; RunOnceId: "StopLocalBloops"
@@ -102,6 +104,11 @@ begin
   for I := 1 to ParamCount do
     if CompareText(ParamStr(I), '/' + Name) = 0 then
       Result := True;
+end;
+
+function RelaunchAfterSilentUpdate(): Boolean;
+begin
+  Result := WizardSilent() and HasSwitch('RELAUNCH');
 end;
 
 procedure InitializeWizard();
