@@ -91,8 +91,10 @@ The app runs from the tray icon; the top of its menu shows the version (and *Deb
 | Hide/show the overlay | **Ctrl+Shift+H**, or double-click the tray icon. The overlay also hides by itself whenever iRacing isn't in a session, and comes back when you join one (tray → *Show when not in a session* keeps it on screen). While unlocked it stays visible so you can position it. |
 | Find laps on Garage 61 | Tray → *Search Garage 61: {track} · {car}* (e.g. *Search Garage 61: Circuit de Spa-Francorchamps (Grand Prix) · Mazda MX-5 Cup*) opens Garage 61's lap search in your browser, filtered to the session's track and car. Outside a session it reads *Open Garage 61 search* and opens the unfiltered search. If LocalBloops doesn't know Garage 61's IDs for the combo yet, it opens the unfiltered search: pick the track and car there, copy the address bar, then choose tray → *Save Garage 61 link for this track/car (from clipboard)*. |
 | Overlay a Garage 61 lap | Download the lap's telemetry CSV from Garage 61, then go to tray → *Load reference from Garage 61 CSV…* (opens in `Downloads`). The lap stays the reference across sessions and restarts until you pick another one. If the session's track length differs from the lap's by more than 3%, a tray notification warns you. |
-| Use the fastest Garage 61 lap automatically | Keep Garage 61 CSV exports in `Downloads`. When you join a track/car, LocalBloops picks the fastest one for it as the reference (tray → *Auto-pick fastest Garage 61 lap from Downloads*, on by default; *Pick fastest Garage 61 lap now* reruns it). A file matches when its name contains every word of iRacing's car name and track/layout name (case, accents and punctuation ignored) and the lap's GPS track length is within 3% of the session's. A Garage 61 lap you loaded by hand for the same track is kept. With no match, your personal best is used. |
+| Use the fastest Garage 61 lap automatically | Keep Garage 61 CSV exports in `Downloads` or anywhere in the laps folder, sorted into subfolders however you like (e.g. `gt4\bmw\`). When you join a track/car, LocalBloops picks the fastest one for it as the reference (tray → *Auto-pick fastest Garage 61 lap (Downloads + laps folder)*, on by default; *Pick fastest Garage 61 lap now* reruns it). A file matches when its name contains every word of iRacing's car name and track/layout name (case, accents and punctuation ignored) and the lap's GPS track length is within 3% of the session's. A Garage 61 lap you loaded by hand for the same track is kept. With no match, your personal best is used. |
 | Load a reference from an `.ibt` | Tray → *Load reference from .ibt…* (opens in `Documents\iRacing\telemetry`). The fastest valid lap in the file is used. |
+| Choose the laps folder | Tray → *Laps folder: …* picks the folder (default `%LocalAppData%\LocalBloops\laps`). New personal bests are saved there, and it's searched with all its subfolders, see [Laps folder](#laps-folder). |
+| Use the fastest `.ibt` or saved lap in the laps folder | Happens automatically when you join a track/car; tray → *Find fastest .ibt / saved lap in laps folder* reruns it and uses what it finds. |
 | Compare to your best | Tray → *Use my best lap* |
 | Compare to your last lap | Tray → *Use last lap* |
 | Show/hide the speed chart | Tray → *Show speed chart* (on by default, remembered per car; when off, the throttle/brake trace uses the full height) |
@@ -103,7 +105,7 @@ The app runs from the tray icon; the top of its menu shows the version (and *Deb
 | Start with Windows | Tray → *Start with Windows* (off by default; adds LocalBloops to your user's startup apps, no admin needed) |
 | Try it without iRacing | Tray → *Demo mode (fake iRacing session)*, or start with `LocalBloops.exe --demo`. A made-up car laps a made-up 3.6 km track so you can see the overlay, deltas and personal bests; real iRacing is ignored until you turn it off. Demo laps are saved as `demo_localbloops_demo.json` in the laps folder. |
 | Updates | LocalBloops checks GitHub for a newer release 15 seconds after it starts and every 12 hours (tray → *Check for updates automatically*, on by default), or when you choose tray → *Check for updates now*. When one is found, a notification appears (held back until you leave an iRacing session) and tray → *Install update X.Y.Z…* shows up. Installing downloads the setup file, checks it against the release's size and SHA-256, installs it silently keeping your settings and laps, and restarts LocalBloops. |
-| See saved laps | Tray → *Open laps folder* |
+| See saved laps | Tray → *Open laps folder* (opens the folder you chose) |
 
 ### What the overlay shows
 
@@ -123,8 +125,11 @@ Garage 61 exports one lap per file, sampled at 60 Hz, with `Speed`, `LapDistPct`
 Every valid lap that beats the stored best for the current track/car combo is saved to:
 
 ```
-%LocalAppData%\LocalBloops\laps\{TrackID}_{CarPath}.json
+{laps folder}\{TrackID}_{CarPath}.json
 ```
+
+The laps folder is `%LocalAppData%\LocalBloops\laps` unless you chose another one. Changing it doesn't move
+laps that are already saved; copy them into the new folder (any subfolder works) to keep using them.
 
 When the session's combo changes, that file is loaded as the reference automatically. If you loaded
 an `.ibt` reference for the same combo, it is kept. Laps loaded from `.ibt` files are never written
@@ -140,6 +145,24 @@ A lap counts as valid only if all of these hold:
 
 Laps are resampled onto a 2000-point lap-distance grid (time, speed, throttle, brake, gear, steering).
 
+## Laps folder
+
+When you join a track/car (and when you choose a new laps folder), LocalBloops searches the laps folder
+**and all its subfolders** for that track and car:
+
+- Garage 61 CSV exports (`Garage 61 - … .csv`), matched as described above, together with the top level
+  of `Downloads`
+- `.ibt` telemetry files recorded with the same track and car
+- saved laps named `{TrackID}_{CarPath}.json`
+
+The fastest Garage 61 lap becomes the reference when auto-pick is on. Otherwise the fastest `.ibt` or saved lap
+does, but only when it's faster than your personal best. A lap you picked yourself is kept.
+
+Reading a whole `.ibt` is slow, so the first search reads only each file's header to learn its track and car,
+and fully scans only the files for the current one. What it learns is cached in
+`%LocalAppData%\LocalBloops\ibt-index.json` (by path, size and modified time), so later searches only open new
+or changed files.
+
 Settings (overlay bounds, units, options) are stored in `%LocalAppData%\LocalBloops\settings.json`.
 
 The overlay's position and size are saved per car (by iRacing `CarPath`) and saved automatically
@@ -152,7 +175,8 @@ Until a car is loaded, the overlay sits at the bottom centre of the primary scre
 ```
 src/LocalBloops/
   Telemetry/   irsdk header/var parsing, live memory-map reader, .ibt reader, session YAML
-  Laps/        LapRecorder (shared by live + .ibt), LapData (2000-bin grid), LapStore
+  Laps/        LapRecorder (shared by live + .ibt), LapData (2000-bin grid), LapStore,
+               LapLibrary (laps-folder search + .ibt index), Garage 61 CSV import and auto-pick
   Overlay/     click-through topmost window, OnRender-based renderer, Win32 interop
   Assets/      LocalBloops.ico (generated by tools/make-icon.ps1, same design as the tray icon)
   AppController.cs, TrayIcon.cs, Settings.cs, Program.cs

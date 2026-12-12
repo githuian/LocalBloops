@@ -9,8 +9,8 @@ using LocalBloops.Telemetry;
 namespace LocalBloops.Laps
 {
     /// <summary>
-    /// Finds the fastest Garage 61 CSV export on disk for the current track/car. Only reads files
-    /// the user has downloaded; nothing is fetched.
+    /// Finds the fastest Garage 61 CSV export on disk for the current track/car, in Downloads and in the
+    /// laps folder (including its subfolders). Only reads files the user has downloaded; nothing is fetched.
     ///
     /// Garage 61 names its exports "Garage 61 - {driver} - {car} - {track (layout)} - {m.ss.fff} - {id}.csv",
     /// and its names differ a little from iRacing's ("Global Mazda MX-5 Cup" vs "Mazda MX-5 Cup"). A file
@@ -25,6 +25,30 @@ namespace LocalBloops.Laps
 
         public static string DefaultFolder =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+
+        /// <summary>A folder to look in, with or without its subfolders.</summary>
+        public readonly struct SearchFolder
+        {
+            public SearchFolder(string path, bool recursive)
+            {
+                Path = path;
+                Recursive = recursive;
+            }
+
+            public string Path { get; }
+            public bool Recursive { get; }
+        }
+
+        /// <summary>Downloads (top level only, as before) and the laps folder with all its subfolders.</summary>
+        public static SearchFolder[] FoldersFor(string lapsFolder) => new[]
+        {
+            new SearchFolder(DefaultFolder, recursive: false),
+            new SearchFolder(lapsFolder, recursive: true),
+        };
+
+        /// <summary>"Downloads and E:\Laps (with subfolders)" for messages.</summary>
+        public static string Describe(IEnumerable<SearchFolder> folders) =>
+            string.Join(" and ", folders.Select(f => f.Path + (f.Recursive ? " (with subfolders)" : "")));
 
         public sealed class Candidate
         {
@@ -59,33 +83,42 @@ namespace LocalBloops.Laps
             public int Matches { get; }
         }
 
-        /// <summary>Exports in the folder whose names match the session's track and car, fastest first.</summary>
-        public static List<Candidate> FindCandidates(string folder, SessionInfo session)
+        /// <summary>Exports in the folders whose names match the session's track and car, fastest first.</summary>
+        public static List<Candidate> FindCandidates(IEnumerable<SearchFolder> folders, SessionInfo session)
         {
             var result = new List<Candidate>();
-            if (!Directory.Exists(folder) || !session.HasCombo) return result;
+            if (!session.HasCombo) return result;
 
             var carWords = Words(session.CarScreenName.Length > 0 ? session.CarScreenName : session.CarPath);
             var trackWords = Words(session.TrackDisplayName + " " + session.TrackConfigName);
             if (carWords.Count == 0 || trackWords.Count == 0) return result;
 
-            IEnumerable<string> files;
-            try
+            // The laps folder may be Downloads itself or sit inside it: count each file once.
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var folder in folders)
             {
-                files = Directory.EnumerateFiles(folder, "Garage 61 - *.csv", SearchOption.TopDirectoryOnly);
-            }
-            catch (Exception ex)
-            {
-                Log.Error($"Garage 61 auto-pick: can't list {folder}", ex);
-                return result;
-            }
-
-            foreach (var path in files)
-            {
-                var meta = Garage61Csv.ParseFileName(Path.GetFileNameWithoutExtension(path));
-                if (meta.Car.Length == 0 || meta.Track.Length == 0) continue;
-                if (!carWords.IsSubsetOf(Words(meta.Car)) || !trackWords.IsSubsetOf(Words(meta.Track))) continue;
-                result.Add(new Candidate(path, meta.Driver, meta.Car, meta.Track, meta.LapTime));
+                if (string.IsNullOrEmpty(folder.Path) || !Directory.Exists(folder.Path)) continue;
+                var options = new EnumerationOptions
+                {
+                    RecurseSubdirectories = folder.Recursive,
+                    IgnoreInaccessible = true,
+                    MatchCasing = MatchCasing.CaseInsensitive,
+                };
+                try
+                {
+                    foreach (var path in Directory.EnumerateFiles(folder.Path, "Garage 61 - *.csv", options))
+                    {
+                        if (!seen.Add(Path.GetFullPath(path))) continue;
+                        var meta = Garage61Csv.ParseFileName(Path.GetFileNameWithoutExtension(path));
+                        if (meta.Car.Length == 0 || meta.Track.Length == 0) continue;
+                        if (!carWords.IsSubsetOf(Words(meta.Car)) || !trackWords.IsSubsetOf(Words(meta.Track))) continue;
+                        result.Add(new Candidate(path, meta.Driver, meta.Car, meta.Track, meta.LapTime));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Garage 61 auto-pick: can't list {folder.Path}", ex);
+                }
             }
 
             // Fastest first; files without a lap time in the name go last.
@@ -96,10 +129,10 @@ namespace LocalBloops.Laps
         /// The fastest matching export that loads and whose GPS track length agrees with the session.
         /// Opens at most a few files, fastest first. Null when nothing fits.
         /// </summary>
-        public static Pick? FindFastest(string folder, SessionInfo session)
+        public static Pick? FindFastest(IReadOnlyCollection<SearchFolder> folders, SessionInfo session)
         {
-            var candidates = FindCandidates(folder, session);
-            Log.Info($"Garage 61 auto-pick: {candidates.Count} file(s) in {folder} match '{session.TrackFullName}' / '{session.CarScreenName}' by name");
+            var candidates = FindCandidates(folders, session);
+            Log.Info($"Garage 61 auto-pick: {candidates.Count} file(s) in {Describe(folders)} match '{session.TrackFullName}' / '{session.CarScreenName}' by name");
 
             foreach (var c in candidates.Take(MaxFilesToOpen))
             {

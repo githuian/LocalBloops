@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -97,11 +98,18 @@ namespace LocalBloops
         private bool _updateBusy;
         private DispatcherTimer? _updateTimer;
 
+        private readonly LapLibrary _library = new LapLibrary();
+        /// <summary>Cancels the laps-folder search still running for a previous track/car.</summary>
+        private CancellationTokenSource? _librarySearch;
+        /// <summary>Fastest .ibt or saved lap the laps-folder search found for this track/car.</summary>
+        private volatile ReferenceLap? _folderBest;
+
         public AppController(Dispatcher ui)
         {
             _ui = ui;
             Settings = Settings.Load();
             _recorder.OffTrackInvalidates = Settings.OffTrackInvalidatesLap;
+            LapStore.Folder = Settings.EffectiveLapsFolder;
         }
 
         public Settings Settings { get; }
@@ -369,6 +377,7 @@ namespace LocalBloops
 
             lock (_recorderLock) _recorder.Reset();
             _last = null;
+            _folderBest = null;
             _best = LapStore.Load(info.ComboKey);
 
             // A Garage 61 lap the user loaded has no iRacing combo key, and was picked on purpose: keep
@@ -381,25 +390,147 @@ namespace LocalBloops
             }
 
             bool autoPick = Settings.AutoPickGarage61 && !_demoMode && info.HasCombo;
+            bool searchFolder = !_demoMode && info.HasCombo;
             Ui(() =>
             {
                 _tray?.Refresh();
+                if (searchFolder) SearchLapsFolder(info, userAsked: false);
                 if (autoPick) AutoPickGarage61(info, userAsked: false);
                 else WarnIfTrackMismatch();
             });
         }
 
+        // ---- laps folder ----
+
+        public string LapsFolder => Settings.EffectiveLapsFolder;
+
+        /// <summary>
+        /// Searches the laps folder and its subfolders for the fastest .ibt or saved lap of this track/car.
+        /// It becomes the reference when there's none yet or the reference is a slower personal best or an
+        /// earlier find; a lap you picked yourself and Garage 61 laps are kept. When the user asks (tray menu)
+        /// it replaces any reference.
+        /// </summary>
+        private void SearchLapsFolder(SessionInfo session, bool userAsked)
+        {
+            var cts = new CancellationTokenSource();
+            Interlocked.Exchange(ref _librarySearch, cts)?.Cancel();
+            string folder = Settings.EffectiveLapsFolder;
+            bool offTrack = Settings.OffTrackInvalidatesLap;
+
+            Task.Run(() => _library.FindBest(folder, session.ComboKey, offTrack, cts.Token), cts.Token).ContinueWith(t => Ui(() =>
+            {
+                if (t.IsCanceled || cts.IsCancellationRequested) return;
+                if (t.IsFaulted)
+                {
+                    var err = t.Exception?.GetBaseException();
+                    if (err is OperationCanceledException) return;
+                    Log.Error("Laps folder search failed", err);
+                    if (userAsked) _tray?.Notify("Couldn't search the laps folder", err?.Message ?? "Unknown error");
+                    return;
+                }
+                if (_demoMode || _session?.ComboKey != session.ComboKey) return;
+
+                var found = t.Result;
+                if (found.Best == null || found.Path == null)
+                {
+                    _folderBest = null;
+                    if (userAsked)
+                        _tray?.Notify("No lap in the laps folder",
+                            $"No .ibt or saved lap for {session.Describe()} in {folder} or its subfolders "
+                            + $"({found.IbtFiles} .ibt file(s) checked).");
+                    return;
+                }
+
+                var lap = found.Best;
+                string label = found.FromIbt
+                    ? $"IBT {Path.GetFileNameWithoutExtension(found.Path)} L{lap.LapNumber} (auto)"
+                    : string.Equals(Path.GetFullPath(found.Path), Path.GetFullPath(LapStore.FileFor(session.ComboKey)), StringComparison.OrdinalIgnoreCase)
+                        ? PbLabel
+                        : $"Saved lap ({Path.GetFileName(Path.GetDirectoryName(found.Path))})";
+                var reference = new ReferenceLap(lap, found.FromIbt ? ReferenceKind.Ibt : ReferenceKind.PersonalBest, label, autoPicked: true);
+                _folderBest = reference;
+
+                var current = _reference;
+                bool replaceable = current == null
+                    || current.Kind == ReferenceKind.PersonalBest
+                    || (current.Kind == ReferenceKind.Ibt && current.AutoPicked);
+                bool use = userAsked || (replaceable && (current == null || lap.LapTime < current.Lap.LapTime));
+                if (!use)
+                {
+                    Log.Info($"Laps folder: keeping reference '{current?.Label}' over {LapData.FormatLapTime(lap.LapTime)} from {found.Path}");
+                    return;
+                }
+
+                bool changed = current == null || current.Label != label || current.Lap.LapTime != lap.LapTime;
+                if (current?.Kind == ReferenceKind.Garage61) ForgetGarage61Reference();
+                _reference = reference;
+                _tray?.Refresh();
+                if (changed || userAsked)
+                {
+                    _tray?.Notify("Lap found in laps folder",
+                        $"{LapData.FormatLapTime(lap.LapTime)} · {label} · {found.IbtMatching} matching .ibt, {found.SavedLaps} saved lap(s)");
+                }
+            }), TaskScheduler.Default);
+        }
+
+        public void SearchLapsFolderNow()
+        {
+            var s = _session;
+            if (s == null || !s.HasCombo || _demoMode)
+            {
+                _tray?.Notify("Not in a session", "Join a session so LocalBloops knows the track and car to look for.");
+                return;
+            }
+            SearchLapsFolder(s, userAsked: true);
+        }
+
+        public void BrowseForLapsFolder()
+        {
+            using var dlg = new System.Windows.Forms.FolderBrowserDialog
+            {
+                Description = "Laps folder: new personal bests are saved here, and it's searched with all its subfolders "
+                    + "for Garage 61 CSVs, .ibt files and saved laps.",
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = true,
+                InitialDirectory = Directory.Exists(LapsFolder) ? LapsFolder : "",
+            };
+            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
+                SetLapsFolder(dlg.SelectedPath);
+        }
+
+        public void SetLapsFolder(string folder)
+        {
+            bool isDefault = string.Equals(Path.GetFullPath(folder).TrimEnd('\\'),
+                Path.GetFullPath(AppPaths.LapsDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            Settings.LapsFolder = isDefault ? null : folder;
+            Settings.Save();
+            LapStore.Folder = Settings.EffectiveLapsFolder;
+            Log.Info($"Laps folder set to {LapStore.Folder}");
+
+            var s = _session;
+            if (s != null && s.HasCombo && !_demoMode)
+            {
+                _best = LapStore.Load(s.ComboKey);
+                _folderBest = null;
+                SearchLapsFolder(s, userAsked: false);
+                if (Settings.AutoPickGarage61) AutoPickGarage61(s, userAsked: false);
+            }
+            _tray?.Refresh();
+            _tray?.Notify("Laps folder set", $"{LapStore.Folder} — new personal bests are saved here, and it's searched with its subfolders.");
+        }
+
         // ---- Garage 61 auto-pick ----
 
         /// <summary>
-        /// Looks in Downloads for the fastest Garage 61 export of this track/car and makes it the
-        /// reference. A Garage 61 lap the user loaded by hand for this track wins over the auto-pick,
-        /// unless the user asked for the pick (tray menu).
+        /// Looks in Downloads and the laps folder (with subfolders) for the fastest Garage 61 export of this
+        /// track/car and makes it the reference. A Garage 61 lap the user loaded by hand for this track wins
+        /// over the auto-pick, unless the user asked for the pick (tray menu).
         /// </summary>
         private void AutoPickGarage61(SessionInfo session, bool userAsked)
         {
-            string folder = Garage61AutoPick.DefaultFolder;
-            Task.Run(() => Garage61AutoPick.FindFastest(folder, session)).ContinueWith(t => Ui(() =>
+            var folders = Garage61AutoPick.FoldersFor(Settings.EffectiveLapsFolder);
+            string folder = Garage61AutoPick.Describe(folders);
+            Task.Run(() => Garage61AutoPick.FindFastest(folders, session)).ContinueWith(t => Ui(() =>
             {
                 if (t.IsFaulted)
                 {
@@ -435,7 +566,7 @@ namespace LocalBloops
                 {
                     var lap = pick.Result.Lap;
                     _tray?.Notify("Garage 61 lap picked",
-                        $"{LapData.FormatLapTime(lap.LapTime)} · {Garage61Driver(pick.Result, pick.Path)} · fastest of {pick.Matches} matching download(s)");
+                        $"{LapData.FormatLapTime(lap.LapTime)} · {Garage61Driver(pick.Result, pick.Path)} · fastest of {pick.Matches} matching file(s)");
                 }
             }), TaskScheduler.Default);
         }
@@ -567,13 +698,7 @@ namespace LocalBloops
             Ui(() => _tray?.Notify("New personal best", $"{LapData.FormatLapTime(lap.LapTime)} saved for {s.Describe()}"));
         }
 
-        private static void Stamp(LapData lap, SessionInfo s)
-        {
-            lap.ComboKey = s.ComboKey;
-            lap.TrackName = s.TrackFullName;
-            lap.CarName = s.CarScreenName;
-            lap.TrackLengthMeters = s.TrackLengthMeters;
-        }
+        private static void Stamp(LapData lap, SessionInfo s) => LapLibrary.Stamp(lap, s);
 
         // ---- UI commands ----
 
@@ -616,24 +741,8 @@ namespace LocalBloops
             }), TaskScheduler.Default);
         }
 
-        private static LapData? ScanIbt(string path, bool offTrackInvalidates)
-        {
-            using var ibt = IbtFile.Open(path);
-            var recorder = new LapRecorder(trackLive: false) { OffTrackInvalidates = offTrackInvalidates };
-            LapData? fastest = null;
-            recorder.LapCompleted += lap =>
-            {
-                if (lap.IsValid && (fastest == null || lap.LapTime < fastest.LapTime)) fastest = lap;
-            };
-            foreach (var frame in ibt.ReadFrames()) recorder.Add(frame);
-
-            if (fastest != null)
-            {
-                Stamp(fastest, ibt.Session);
-                if (fastest.TrackLengthMeters <= 0) fastest.TrackLengthMeters = ibt.Session.TrackLengthMeters;
-            }
-            return fastest;
-        }
+        private static LapData? ScanIbt(string path, bool offTrackInvalidates) =>
+            LapLibrary.FastestInIbt(path, offTrackInvalidates);
 
         public void BrowseForGarage61Csv()
         {
@@ -708,6 +817,15 @@ namespace LocalBloops
             var best = _best;
             var s = _session;
             if (best == null && s != null) best = _best = LapStore.Load(s.ComboKey);
+
+            // An .ibt or saved lap found in the laps folder counts as yours too.
+            var found = _folderBest;
+            if (found != null && s != null && found.Lap.ComboKey == s.ComboKey && (best == null || found.Lap.LapTime < best.LapTime))
+            {
+                _reference = found;
+                _tray?.Refresh();
+                return;
+            }
             if (best == null)
             {
                 _tray?.Notify("No personal best yet", "Drive a clean lap for this track/car first.");
@@ -819,8 +937,15 @@ namespace LocalBloops
 
         public void OpenLapsFolder()
         {
-            Directory.CreateDirectory(AppPaths.LapsDir);
-            Process.Start(new ProcessStartInfo("explorer.exe", "\"" + AppPaths.LapsDir + "\"") { UseShellExecute = true });
+            try
+            {
+                Directory.CreateDirectory(LapsFolder);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + LapsFolder + "\"") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                _tray?.Notify("Couldn't open the laps folder", ex.Message);
+            }
         }
 
         public void OnTrayStateChanged() => _tray?.Refresh();

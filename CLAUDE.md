@@ -10,7 +10,8 @@ installer script in `installer/`, helper scripts in `tools/`. See README.md for 
   Stop LocalBloops before building or launching another build.
 - `LocalBloops.exe --demo` starts a fake iRacing session (also in the tray menu), so the overlay can be tested
   without the sim.
-- Logs and settings are in `%LOCALAPPDATA%\LocalBloops` (`log.txt`, `settings.json`, `laps\`).
+- Logs and settings are in `%LOCALAPPDATA%\LocalBloops` (`log.txt`, `settings.json`, `ibt-index.json`, and
+  `laps\` unless `LapsFolder` in settings points elsewhere).
 
 ## Releasing
 

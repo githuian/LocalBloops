@@ -27,12 +27,14 @@ namespace LocalBloops.Laps
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         };
 
-        public static string FileFor(string comboKey) => Path.Combine(AppPaths.LapsDir, comboKey + ".json");
+        /// <summary>Where personal bests are saved: the laps folder from Settings (set by AppController).</summary>
+        public static string Folder { get; set; } = AppPaths.LapsDir;
 
-        public static LapData? Load(string comboKey)
+        public static string FileFor(string comboKey) => Path.Combine(Folder, comboKey + ".json");
+
+        /// <summary>A saved lap file anywhere, or null if it's missing or not a valid lap.</summary>
+        public static LapData? LoadFile(string path)
         {
-            if (string.IsNullOrEmpty(comboKey)) return null;
-            string path = FileFor(comboKey);
             try
             {
                 if (!File.Exists(path)) return null;
@@ -46,10 +48,16 @@ namespace LocalBloops.Laps
             }
         }
 
+        public static LapData? Load(string comboKey)
+        {
+            if (string.IsNullOrEmpty(comboKey)) return null;
+            return LoadFile(FileFor(comboKey));
+        }
+
         public static void Save(LapData lap)
         {
             if (string.IsNullOrEmpty(lap.ComboKey)) return;
-            Directory.CreateDirectory(AppPaths.LapsDir);
+            Directory.CreateDirectory(Folder);
             string path = FileFor(lap.ComboKey);
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(lap, Json));

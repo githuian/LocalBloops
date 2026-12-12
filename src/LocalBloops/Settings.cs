@@ -97,8 +97,17 @@ namespace LocalBloops
         /// <summary>Garage61Reference was chosen by the auto-pick (so a faster download may replace it).</summary>
         public bool Garage61ReferenceAutoPicked { get; set; }
 
-        /// <summary>On joining a track/car, use the fastest matching Garage 61 CSV in Downloads.</summary>
+        /// <summary>On joining a track/car, use the fastest matching Garage 61 CSV in Downloads or the laps folder.</summary>
         public bool AutoPickGarage61 { get; set; } = true;
+
+        /// <summary>
+        /// Folder for laps: personal bests are saved here, and it's searched (with all subfolders) for
+        /// Garage 61 CSVs, .ibt files and saved laps. Null or empty means the default, AppPaths.LapsDir.
+        /// </summary>
+        public string? LapsFolder { get; set; }
+
+        [JsonIgnore]
+        public string EffectiveLapsFolder => string.IsNullOrWhiteSpace(LapsFolder) ? AppPaths.LapsDir : LapsFolder!;
 
         /// <summary>Look for a newer release on GitHub at startup and twice a day.</summary>
         public bool CheckForUpdates { get; set; } = true;

@@ -28,6 +28,7 @@ namespace LocalBloops
         private readonly WF.ToolStripMenuItem _garage61Search;
         private readonly WF.ToolStripMenuItem _garage61Save;
         private readonly WF.ToolStripMenuItem _garage61AutoPick;
+        private readonly WF.ToolStripMenuItem _lapsFolder;
         private readonly WF.ToolStripMenuItem _demo;
         private readonly WF.ToolStripMenuItem _fill;
         private readonly WF.ToolStripMenuItem _installUpdate;
@@ -66,7 +67,9 @@ namespace LocalBloops
             _garage61Search = new WF.ToolStripMenuItem("Open Garage 61 search", null, (_, _) => _controller.OpenGarage61Search());
             _garage61Save = new WF.ToolStripMenuItem("Save Garage 61 link for this track/car (from clipboard)", null, (_, _) => _controller.SaveGarage61LinkFromClipboard());
 
-            _garage61AutoPick = new WF.ToolStripMenuItem("Auto-pick fastest Garage 61 lap from Downloads", null,
+            _lapsFolder = new WF.ToolStripMenuItem("Laps folder…", null, (_, _) => _controller.BrowseForLapsFolder());
+
+            _garage61AutoPick = new WF.ToolStripMenuItem("Auto-pick fastest Garage 61 lap (Downloads + laps folder)", null,
                 (_, _) => { _controller.SetAutoPickGarage61(!_controller.Settings.AutoPickGarage61); Refresh(); });
 
             _installUpdate = new WF.ToolStripMenuItem("Install update", null, (_, _) => _controller.PromptInstallUpdate()) { Visible = false };
@@ -89,6 +92,7 @@ namespace LocalBloops
             menu.Items.Add(new WF.ToolStripMenuItem("Pick fastest Garage 61 lap now", null, (_, _) => _controller.PickFastestGarage61Now()));
             menu.Items.Add(_garage61AutoPick);
             menu.Items.Add(new WF.ToolStripMenuItem("Load reference from .ibt…", null, (_, _) => _controller.BrowseForIbt()));
+            menu.Items.Add(new WF.ToolStripMenuItem("Find fastest .ibt / saved lap in laps folder", null, (_, _) => _controller.SearchLapsFolderNow()));
             menu.Items.Add(new WF.ToolStripMenuItem("Use my best lap", null, (_, _) => _controller.UseBestLap()));
             menu.Items.Add(new WF.ToolStripMenuItem("Use last lap", null, (_, _) => _controller.UseLastLap()));
             menu.Items.Add(new WF.ToolStripSeparator());
@@ -106,6 +110,7 @@ namespace LocalBloops
             menu.Items.Add(_checkUpdates);
             menu.Items.Add(_autoUpdates);
             menu.Items.Add(new WF.ToolStripSeparator());
+            menu.Items.Add(_lapsFolder);
             menu.Items.Add(new WF.ToolStripMenuItem("Open laps folder", null, (_, _) => _controller.OpenLapsFolder()));
             menu.Items.Add(new WF.ToolStripMenuItem("Exit", null, (_, _) => _controller.Exit()));
             menu.Opening += (_, _) => Refresh();
@@ -161,6 +166,8 @@ namespace LocalBloops
             _mph.Checked = _controller.Settings.UseMph;
             _speedChart.Checked = _controller.ShowSpeedChart;
             _garage61AutoPick.Checked = _controller.Settings.AutoPickGarage61;
+            string lf = _controller.LapsFolder;
+            _lapsFolder.Text = "Laps folder: " + MenuText(lf.Length > 60 ? "…" + lf.Substring(lf.Length - 59) : lf) + "…";
             _offTrack.Checked = _controller.Settings.OffTrackInvalidatesLap;
             _startup.Checked = StartupRegistration.IsEnabled;
             _pinnable.Checked = _controller.Settings.PinnableWindow;
