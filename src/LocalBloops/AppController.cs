@@ -82,8 +82,7 @@ namespace LocalBloops
         /// <summary>The reference in use when demo mode was turned on, put back when it's turned off.</summary>
         private ReferenceLap? _referenceBeforeDemo;
 
-        private TelemetryFrame _frame;
-        private bool _hasFrame;
+        private readonly FrameSmoother _frames = new FrameSmoother(); // guarded by _frameLock
         private volatile bool _connected;
         private volatile SessionInfo? _session;
         private volatile ReferenceLap? _reference;
@@ -304,15 +303,23 @@ namespace LocalBloops
             RefreshOverlayVisibility();
         }
 
-        public RenderState GetRenderState()
+        /// <summary>Wall clock for <see cref="GetRenderState"/> and frame arrival times, in seconds.</summary>
+        public static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+
+        /// <summary>What to draw at wall clock <paramref name="now"/>, with the car placed between telemetry frames.</summary>
+        public RenderState GetRenderState(double now)
         {
-            TelemetryFrame frame;
+            TelemetryFrame frame = default;
             bool hasFrame;
             lock (_frameLock)
             {
-                frame = _frame;
-                hasFrame = _hasFrame;
+                hasFrame = _frames.HasFrame;
+                if (hasFrame) frame = _frames.At(now);
             }
+
+            // Shown slightly late, the car can still be on the old lap when the recorder has started the new one.
+            var live = _recorder.Current;
+            if (live?.Previous is LiveLap previous && frame.SessionTime < live.StartTime) live = previous;
 
             var reference = _reference;
             double len = _session?.TrackLengthMeters ?? 0;
@@ -320,7 +327,7 @@ namespace LocalBloops
             if (len <= 0 && hasFrame && frame.LapDistPct > 0.05f) len = frame.LapDist / frame.LapDistPct;
             if (len <= 0) len = 4000;
 
-            return new RenderState(_connected, hasFrame, frame, _recorder.Current, reference, len);
+            return new RenderState(_connected, hasFrame, frame, live, reference, len);
         }
 
         // ---- telemetry thread ----
@@ -332,7 +339,7 @@ namespace LocalBloops
             if (!connected)
             {
                 lock (_recorderLock) _recorder.Reset();
-                lock (_frameLock) _hasFrame = false;
+                lock (_frameLock) _frames.Clear();
             }
             Ui(() =>
             {
@@ -610,12 +617,10 @@ namespace LocalBloops
 
         private void OnFrame(TelemetryFrame f)
         {
-            lock (_frameLock)
-            {
-                _frame = f;
-                _hasFrame = true;
-            }
+            double now = Now;
+            // Recorder first, so the lap in progress always covers the newest frame the overlay can see.
             lock (_recorderLock) _recorder.Add(f);
+            lock (_frameLock) _frames.Add(f, now);
         }
 
         // ---- demo mode ----

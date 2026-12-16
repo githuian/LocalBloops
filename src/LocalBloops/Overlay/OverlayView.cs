@@ -10,7 +10,7 @@ namespace LocalBloops.Overlay
 {
     /// <summary>
     /// Immediate-mode renderer: delta bar on top, then speed and throttle/brake traces for a
-    /// window around the car (reference dimmed, live bright). Redrawn at ~60 fps.
+    /// window around the car (reference dimmed, live bright). Redrawn on every screen refresh.
     /// </summary>
     public sealed class OverlayView : FrameworkElement
     {
@@ -48,7 +48,10 @@ namespace LocalBloops.Overlay
         private static readonly Brush BrakeFill = Frozen(new SolidColorBrush(Color.FromArgb(0x60, 0xE8, 0x3A, 0x3A)));
 
         private readonly AppController _controller;
-        private TimeSpan _lastRender;
+        private readonly ClockOffset _renderClock = new ClockOffset(); // wall clock - WPF's rendering time
+        private readonly List<Point> _points = new List<Point>(1024);  // reused by the traces
+        private TimeSpan _lastRender = TimeSpan.MinValue;
+        private double _now;
 
         public OverlayView(AppController controller)
         {
@@ -61,9 +64,13 @@ namespace LocalBloops.Overlay
         private void OnRendering(object? sender, EventArgs e)
         {
             if (!IsVisible) return;
-            var t = e is RenderingEventArgs r ? r.RenderingTime : TimeSpan.Zero;
-            if (t - _lastRender < TimeSpan.FromMilliseconds(15)) return; // cap at ~60 fps
+            var t = ((RenderingEventArgs)e).RenderingTime;
+            if (t == _lastRender) return; // WPF can raise this more than once per refresh
             _lastRender = t;
+
+            // Rendering time advances evenly with the screen; the moment this handler runs doesn't.
+            // Following the former keeps the scrolling even.
+            _now = t.TotalSeconds + _renderClock.Update(AppController.Now - t.TotalSeconds);
             InvalidateVisual();
         }
 
@@ -97,7 +104,7 @@ namespace LocalBloops.Overlay
 
         private void RenderContent(DrawingContext dc, double w, double h, double dpi)
         {
-            var st = _controller.GetRenderState();
+            var st = _controller.GetRenderState(_now > 0 ? _now : AppController.Now);
             if (!st.Connected || !st.HasFrame)
             {
                 DrawCentered(dc, st.Connected ? "Waiting for car on track…" : "Waiting for iRacing…", new Rect(0, 0, w, h), 14, DimText, dpi);
@@ -224,8 +231,8 @@ namespace LocalBloops.Overlay
             double Y(float v) => r.Bottom - Math.Clamp(v / maxV, 0, 1) * r.Height;
 
             bool fill = _controller.Settings.FillReferenceTraces;
-            if (reference != null) DrawPolyline(dc, SpeedRef, r, tw, pct => Y(LapData.Sample(reference.Speed, pct)), true, fill ? SpeedFill : null);
-            DrawLive(dc, SpeedLive, r, tw, st.Live, g => g.Speed, Y);
+            if (reference != null) DrawReference(dc, SpeedRef, r, tw, reference.Speed, Y, fill ? SpeedFill : null);
+            DrawLive(dc, SpeedLive, r, tw, st.Live, s => s.Speed, st.Frame.Speed, Y);
             DrawCar(dc, r, tw);
 
             double k = mph ? 2.236936 : 3.6;
@@ -250,11 +257,11 @@ namespace LocalBloops.Overlay
             if (reference != null)
             {
                 bool fill = _controller.Settings.FillReferenceTraces;
-                DrawPolyline(dc, ThrottleRef, r, tw, pct => Y(LapData.Sample(reference.Throttle, pct)), true, fill ? ThrottleFill : null);
-                DrawPolyline(dc, BrakeRef, r, tw, pct => Y(LapData.Sample(reference.Brake, pct)), true, fill ? BrakeFill : null);
+                DrawReference(dc, ThrottleRef, r, tw, reference.Throttle, Y, fill ? ThrottleFill : null);
+                DrawReference(dc, BrakeRef, r, tw, reference.Brake, Y, fill ? BrakeFill : null);
             }
-            DrawLive(dc, ThrottleLive, r, tw, st.Live, g => g.Throttle, Y);
-            DrawLive(dc, BrakeLive, r, tw, st.Live, g => g.Brake, Y);
+            DrawLive(dc, ThrottleLive, r, tw, st.Live, s => s.Throttle, st.Frame.Throttle, Y);
+            DrawLive(dc, BrakeLive, r, tw, st.Live, s => s.Brake, st.Frame.Brake, Y);
             DrawCar(dc, r, tw);
 
             var ft = Format($"THR {st.Frame.Throttle * 100:0}%   BRK {st.Frame.Brake * 100:0}%", 11, Text, dpi, Ui);
@@ -346,22 +353,41 @@ namespace LocalBloops.Overlay
 
         private static void DrawCar(DrawingContext dc, Rect r, TraceWindow tw)
         {
-            double x = r.Left + tw.CarFraction * r.Width;
+            double x = tw.X(r, tw.Car);
             dc.DrawLine(CarPen, new Point(x, r.Top), new Point(x, r.Bottom));
         }
 
-        /// <summary>Plots a reference channel across the whole window (wraps over start/finish).</summary>
-        private static void DrawPolyline(DrawingContext dc, Pen pen, Rect r, TraceWindow tw, Func<double, double> yAt, bool wholeWindow, Brush? fill = null)
+        /// <summary>
+        /// Grid steps that divide <see cref="LapData.Bins"/>, so the same bins are used on every lap.
+        /// </summary>
+        private static readonly int[] Strides = { 1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50 };
+
+        /// <summary>
+        /// Plots a reference channel across the whole window (wraps over start/finish). Points sit on the
+        /// lap's own grid, not at fixed screen positions, so corners of the trace scroll without shimmering.
+        /// </summary>
+        private void DrawReference(DrawingContext dc, Pen pen, Rect r, TraceWindow tw, float[] channel, Func<float, double> y, Brush? fill)
         {
-            int n = Math.Max(2, (int)(r.Width / 2));
-            var points = new List<Point>(n);
-            for (int i = 0; i < n; i++)
+            double pxPerBin = r.Width / (tw.Span * LapData.Bins);
+            int stride = Strides[^1];
+            foreach (int s in Strides)
             {
-                double u = (double)i / (n - 1);
-                if (!wholeWindow && u > tw.CarFraction) break;
-                points.Add(new Point(r.Left + u * r.Width, yAt(tw.PctAt(u))));
+                if (s * pxPerBin < 1.5) continue;
+                stride = s;
+                break;
             }
-            if (points.Count < 2) return;
+
+            _points.Clear();
+            _points.Add(new Point(r.Left, y(LapData.Sample(channel, tw.Left))));
+            int first = (int)Math.Floor(tw.Left * LapData.Bins / stride) + 1;
+            int last = (int)Math.Ceiling(tw.Right * LapData.Bins / stride) - 1;
+            for (int i = first; i <= last; i++)
+            {
+                int bin = i * stride;
+                int wrapped = ((bin % LapData.Bins) + LapData.Bins) % LapData.Bins;
+                _points.Add(new Point(tw.X(r, (double)bin / LapData.Bins), y(channel[wrapped])));
+            }
+            _points.Add(new Point(r.Right, y(LapData.Sample(channel, tw.Right))));
 
             if (fill != null)
             {
@@ -369,88 +395,77 @@ namespace LocalBloops.Overlay
                 var area = new StreamGeometry();
                 using (var ctx = area.Open())
                 {
-                    ctx.BeginFigure(new Point(points[0].X, r.Bottom), true, true);
-                    ctx.PolyLineTo(points, false, false);
-                    ctx.LineTo(new Point(points[^1].X, r.Bottom), false, false);
+                    ctx.BeginFigure(new Point(r.Left, r.Bottom), true, true);
+                    ctx.PolyLineTo(_points, false, false);
+                    ctx.LineTo(new Point(r.Right, r.Bottom), false, false);
                 }
                 area.Freeze();
                 dc.DrawGeometry(fill, null, area);
             }
-
-            var geo = new StreamGeometry();
-            using (var ctx = geo.Open())
-            {
-                ctx.BeginFigure(points[0], false, false);
-                ctx.PolyLineTo(points.GetRange(1, points.Count - 1), true, false);
-            }
-            geo.Freeze();
-            dc.DrawGeometry(null, pen, geo);
+            StrokePoints(dc, pen);
         }
 
         /// <summary>
-        /// Plots the live channel from the left edge up to the car. Points behind the line come from
-        /// the previous lap's grid; bins the car hasn't covered (NaN) break the line.
+        /// Plots the live channel from the left edge up to the car, through the samples as they were driven
+        /// and ending exactly at the car with its current value. Behind the line they come from the previous lap.
         /// </summary>
-        private static void DrawLive(DrawingContext dc, Pen pen, Rect r, TraceWindow tw, LiveLap? live, Func<LiveGrid, float[]> channel, Func<float, double> y)
+        private void DrawLive(DrawingContext dc, Pen pen, Rect r, TraceWindow tw, LiveLap? live, Func<LiveTrace.Snapshot, float[]> channel, float carValue, Func<float, double> y)
         {
             if (live == null) return;
-            var current = channel(live.Grid);
-            var previous = live.PreviousGrid != null ? channel(live.PreviousGrid) : null;
+            _points.Clear();
+            double cell = 0.75 * tw.Span / r.Width; // at most one sample per 0.75 px
+            if (tw.Left < 0 && live.Previous is LiveLap previous) AddSamples(previous.Trace.Read(), -1);
+            AddSamples(live.Trace.Read(), 0);
+            _points.Add(new Point(tw.X(r, tw.Car), y(carValue)));
+            if (_points.Count > 1) StrokePoints(dc, pen);
 
-            int n = Math.Max(2, (int)(r.Width / 2));
-            var geo = new StreamGeometry();
-            bool any = false;
-            using (var ctx = geo.Open())
+            void AddSamples(LiveTrace.Snapshot s, double shift)
             {
-                bool open = false;
-                for (int i = 0; i < n; i++)
+                var values = channel(s);
+                double left = tw.Left - shift, car = tw.Car - shift;
+                int i = FirstAfter(s, left);
+                if (i > 0 && i < s.Count)
                 {
-                    double u = (double)i / (n - 1);
-                    if (u > tw.CarFraction) break;
-                    float v = SampleLive(current, previous, tw.RawPctAt(u));
-
-                    if (float.IsNaN(v))
-                    {
-                        open = false;
-                        continue;
-                    }
-                    var p = new Point(r.Left + u * r.Width, y(v));
-                    if (!open) ctx.BeginFigure(p, false, false);
-                    else ctx.LineTo(p, true, false);
-                    open = true;
-                    any = true;
+                    // Start on the left edge, between the samples on either side of it.
+                    double k = (left - s.Pct[i - 1]) / (s.Pct[i] - s.Pct[i - 1]);
+                    _points.Add(new Point(r.Left, y((float)(values[i - 1] + (values[i] - values[i - 1]) * k))));
+                }
+                // Thinning by position on track picks the same samples every time, so the line keeps its shape.
+                long lastCell = long.MinValue;
+                for (; i < s.Count && s.Pct[i] < car; i++)
+                {
+                    long c = (long)(s.Pct[i] / cell);
+                    if (c == lastCell) continue;
+                    lastCell = c;
+                    _points.Add(new Point(tw.X(r, s.Pct[i] + shift), y(values[i])));
                 }
             }
-            if (!any) return;
+        }
+
+        /// <summary>Index of the first sample past pct (Count when there is none).</summary>
+        private static int FirstAfter(LiveTrace.Snapshot s, double pct)
+        {
+            int lo = 0, hi = s.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (s.Pct[mid] > pct) hi = mid;
+                else lo = mid + 1;
+            }
+            return lo;
+        }
+
+        private void StrokePoints(DrawingContext dc, Pen pen)
+        {
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
+            {
+                ctx.BeginFigure(_points[0], false, false);
+                ctx.PolyLineTo(_points, true, false);
+            }
             geo.Freeze();
             dc.DrawGeometry(null, pen, geo);
         }
-
-        /// <summary>
-        /// Live channel at an unwrapped pct (negative = previous lap), interpolated between grid bins
-        /// like <see cref="LapData.Sample"/> so the live line is as smooth as the reference. Next to a
-        /// bin that hasn't been filled yet (just ahead of the car) it holds the last filled value.
-        /// </summary>
-        private static float SampleLive(float[] current, float[]? previous, double raw)
-        {
-            double x = raw * LapData.Bins;
-            int i0 = (int)Math.Floor(x);
-            float v0 = LiveBin(current, previous, i0);
-            if (float.IsNaN(v0)) return float.NaN;
-            float v1 = LiveBin(current, previous, i0 + 1);
-            if (float.IsNaN(v1)) return v0;
-            return (float)(v0 + (v1 - v0) * (x - i0));
-        }
-
-        /// <summary>Bin i of the current lap, or of the previous lap for i &lt; 0.</summary>
-        private static float LiveBin(float[] current, float[]? previous, int i)
-        {
-            int n = LapData.Bins;
-            if (i >= 0) return i < n ? current[i] : float.NaN;
-            if (previous == null || i < -n) return float.NaN;
-            return previous[i + n];
-        }
-
         private static int Bin(double pct) => Math.Clamp((int)(pct * LapData.Bins), 0, LapData.Bins - 1);
 
         private static string GearText(int gear) => gear switch
@@ -484,28 +499,25 @@ namespace LocalBloops.Overlay
             return p;
         }
 
-        /// <summary>Maps horizontal position u (0..1) to LapDistPct around the car.</summary>
+        /// <summary>
+        /// The stretch of track on screen, in LapDistPct around the car. Not wrapped: below 0 is the
+        /// previous lap, above 1 the next.
+        /// </summary>
         private readonly struct TraceWindow
         {
-            private readonly double _carPct, _behind, _span;
-
             public TraceWindow(double carPct, double behind, double ahead)
             {
-                _carPct = carPct;
-                _behind = behind;
-                _span = Math.Max(1e-6, behind + ahead);
+                Car = carPct;
+                Left = carPct - behind;
+                Span = Math.Max(1e-6, behind + ahead);
             }
 
-            public double CarFraction => _behind / _span;
+            public double Car { get; }
+            public double Left { get; }
+            public double Span { get; }
+            public double Right => Left + Span;
 
-            /// <summary>Unwrapped pct; negative means "on the previous lap".</summary>
-            public double RawPctAt(double u) => _carPct - _behind + u * _span;
-
-            public double PctAt(double u)
-            {
-                double p = RawPctAt(u);
-                return p - Math.Floor(p);
-            }
+            public double X(Rect r, double pct) => r.Left + (pct - Left) / Span * r.Width;
         }
     }
 }

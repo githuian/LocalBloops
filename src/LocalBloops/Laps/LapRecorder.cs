@@ -4,32 +4,87 @@ using LocalBloops.Telemetry;
 
 namespace LocalBloops.Laps
 {
-    /// <summary>Per-bin live channels for the lap in progress; NaN where the car hasn't been yet.</summary>
-    public sealed class LiveGrid
+    /// <summary>
+    /// Every sample of the lap in progress, in order of increasing Pct. The telemetry thread appends while
+    /// the UI thread reads: rows below a <see cref="Snapshot"/>'s Count never change.
+    /// </summary>
+    public sealed class LiveTrace
     {
-        public readonly float[] Speed = NewNaN();
-        public readonly float[] Throttle = NewNaN();
-        public readonly float[] Brake = NewNaN();
-
-        private static float[] NewNaN()
+        private sealed class Columns
         {
-            var a = new float[LapData.Bins];
-            Array.Fill(a, float.NaN);
-            return a;
+            public Columns(int capacity)
+            {
+                Pct = new double[capacity];
+                Speed = new float[capacity];
+                Throttle = new float[capacity];
+                Brake = new float[capacity];
+            }
+
+            public readonly double[] Pct;
+            public readonly float[] Speed, Throttle, Brake;
+        }
+
+        public readonly struct Snapshot
+        {
+            internal Snapshot(int count, double[] pct, float[] speed, float[] throttle, float[] brake)
+            {
+                Count = count;
+                Pct = pct;
+                Speed = speed;
+                Throttle = throttle;
+                Brake = brake;
+            }
+
+            public int Count { get; }
+            public double[] Pct { get; }
+            public float[] Speed { get; }
+            public float[] Throttle { get; }
+            public float[] Brake { get; }
+        }
+
+        private volatile Columns _data = new Columns(4096);
+        private volatile int _count;
+
+        internal void Add(double pct, float speed, float throttle, float brake)
+        {
+            var d = _data;
+            int n = _count;
+            if (n == d.Pct.Length)
+            {
+                var bigger = new Columns(n * 2);
+                Array.Copy(d.Pct, bigger.Pct, n);
+                Array.Copy(d.Speed, bigger.Speed, n);
+                Array.Copy(d.Throttle, bigger.Throttle, n);
+                Array.Copy(d.Brake, bigger.Brake, n);
+                _data = d = bigger;
+            }
+            d.Pct[n] = pct;
+            d.Speed[n] = speed;
+            d.Throttle[n] = throttle;
+            d.Brake[n] = brake;
+            _count = n + 1; // last, so a reader never sees a half-written row
+        }
+
+        public Snapshot Read()
+        {
+            int count = _count; // before _data: the arrays read next hold at least this many rows
+            var d = _data;
+            return new Snapshot(count, d.Pct, d.Speed, d.Throttle, d.Brake);
         }
     }
 
     /// <summary>
-    /// The lap in progress, as seen by the overlay. Arrays are written by the telemetry
-    /// thread and read by the UI thread; single float writes are atomic so that's fine.
+    /// The lap in progress, as seen by the overlay.
     /// </summary>
     public sealed class LiveLap
     {
-        public LiveLap(double startTime, bool timed, LiveGrid? previousGrid)
+        private volatile LiveLap? _previous;
+
+        public LiveLap(double startTime, bool timed, LiveLap? previous)
         {
             StartTime = startTime;
             Timed = timed;
-            PreviousGrid = previousGrid;
+            _previous = previous;
         }
 
         /// <summary>SessionTime at which this lap started (interpolated line crossing when Timed).</summary>
@@ -39,10 +94,13 @@ namespace LocalBloops.Laps
         public bool Timed { get; }
 
         public volatile bool Valid = true;
-        public LiveGrid Grid { get; } = new LiveGrid();
+        public LiveTrace Trace { get; } = new LiveTrace();
 
-        /// <summary>The grid of the lap before this one, for the part of the trace behind the line.</summary>
-        public LiveGrid? PreviousGrid { get; }
+        /// <summary>The lap before this one, for the part of the trace behind the line.</summary>
+        public LiveLap? Previous => _previous;
+
+        /// <summary>Lets go of the lap before, so finished laps don't pile up in memory.</summary>
+        internal void ForgetPrevious() => _previous = null;
     }
 
     /// <summary>
@@ -222,7 +280,8 @@ namespace LocalBloops.Laps
             _lapStart = startTime;
             if (_trackLive)
             {
-                var previous = atLine ? _live?.Grid : null;
+                var previous = atLine ? _live : null;
+                previous?.ForgetPrevious();
                 _live = new LiveLap(startTime, atLine, previous) { Valid = _valid };
             }
         }
@@ -235,31 +294,9 @@ namespace LocalBloops.Laps
                 var last = _samples[_samples.Count - 1];
                 if (s.Pct <= last.Pct) return; // keep the lap monotonic; ignore tiny backward jitter
                 s.T = Math.Max(s.T, last.T);
-                if (_live != null) FillGrid(_live.Grid, last, s);
             }
-            else if (_live != null)
-            {
-                FillGrid(_live.Grid, s, s);
-            }
+            _live?.Trace.Add(s.Pct, s.Speed, s.Throttle, s.Brake);
             _samples.Add(s);
-        }
-
-        private static void FillGrid(LiveGrid g, in Sample a, in Sample b)
-        {
-            int n = LapData.Bins;
-            int from = (int)Math.Ceiling(a.Pct * n);
-            int to = (int)Math.Floor(b.Pct * n);
-            if (a.Pct == b.Pct) from = to = (int)(a.Pct * n);
-            from = Math.Max(0, from);
-            to = Math.Min(n - 1, to);
-            double span = b.Pct - a.Pct;
-            for (int i = from; i <= to; i++)
-            {
-                double f = span > 1e-12 ? Math.Clamp(((double)i / n - a.Pct) / span, 0, 1) : 0;
-                g.Speed[i] = (float)(a.Speed + (b.Speed - a.Speed) * f);
-                g.Throttle[i] = (float)(a.Throttle + (b.Throttle - a.Throttle) * f);
-                g.Brake[i] = (float)(a.Brake + (b.Brake - a.Brake) * f);
-            }
         }
 
         private void FinishLap(double endTime)

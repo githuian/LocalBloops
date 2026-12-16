@@ -136,6 +136,7 @@ namespace LocalBloops.Telemetry
                         lap++;
                         // A new driver mood each lap, corner by corner, so the live traces never sit on the reference.
                         profile = BuildProfile(Mood.Random(_rng));
+                        v = Sample(profile, s); // or the change of speed reads as one tick of full braking
                         offThisLap = lap % 5 == 0;
                         offAt = Corners[_rng.Next(Corners.Length)].Pct * TrackLength;
                     }
