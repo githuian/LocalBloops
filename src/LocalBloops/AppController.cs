@@ -707,13 +707,24 @@ namespace LocalBloops
 
         // ---- UI commands ----
 
+        /// <summary>
+        /// Where the "Load reference" dialogs open: the laps folder if the user set one (and it's
+        /// there, e.g. the drive is plugged in), otherwise the fallback.
+        /// </summary>
+        private string ReferenceDialogFolder(string fallback)
+        {
+            string? chosen = Settings.LapsFolder;
+            if (!string.IsNullOrWhiteSpace(chosen) && Directory.Exists(chosen)) return chosen;
+            return Directory.Exists(fallback) ? fallback : "";
+        }
+
         public void BrowseForIbt()
         {
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "Load reference lap from .ibt",
                 Filter = "iRacing telemetry (*.ibt)|*.ibt|All files (*.*)|*.*",
-                InitialDirectory = Directory.Exists(AppPaths.TelemetryDir) ? AppPaths.TelemetryDir : "",
+                InitialDirectory = ReferenceDialogFolder(AppPaths.TelemetryDir),
             };
             if (dlg.ShowDialog() == true) LoadReferenceFromIbt(dlg.FileName);
         }
@@ -751,12 +762,11 @@ namespace LocalBloops
 
         public void BrowseForGarage61Csv()
         {
-            string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "Load reference lap from a Garage 61 CSV export",
                 Filter = "Garage 61 CSV (*.csv)|*.csv|All files (*.*)|*.*",
-                InitialDirectory = Directory.Exists(downloads) ? downloads : "",
+                InitialDirectory = ReferenceDialogFolder(Garage61AutoPick.DefaultFolder),
             };
             if (dlg.ShowDialog() == true) LoadReferenceFromGarage61Csv(dlg.FileName);
         }
