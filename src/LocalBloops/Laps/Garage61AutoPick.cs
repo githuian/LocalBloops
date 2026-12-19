@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using LocalBloops.Telemetry;
 
 namespace LocalBloops.Laps
@@ -22,6 +24,15 @@ namespace LocalBloops.Laps
     {
         private const double MaxLengthDiff = 0.03;
         private const int MaxFilesToOpen = 6;
+
+        // A lap picked right after downloading it may still be locked (browser, virus scan), empty or
+        // half-written. Such files are retried for a while before settling for a slower lap.
+        private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(6);
+        private static readonly TimeSpan RetryEvery = TimeSpan.FromMilliseconds(200);
+        private static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(30);
+
+        /// <summary>What browsers append to the name while a download is running.</summary>
+        private static readonly string[] PartialSuffixes = { ".crdownload", ".part", ".partial", ".opdownload" };
 
         public static string DefaultFolder =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
@@ -52,8 +63,9 @@ namespace LocalBloops.Laps
 
         public sealed class Candidate
         {
-            public Candidate(string path, string driver, string car, string track, double lapTime)
+            public Candidate(string path, string driver, string car, string track, double lapTime, bool downloading = false)
             {
+                Downloading = downloading;
                 Path = path;
                 Driver = driver;
                 Car = car;
@@ -66,6 +78,8 @@ namespace LocalBloops.Laps
             public string Car { get; }
             public string Track { get; }
             public double LapTime { get; }
+            /// <summary>The browser hasn't finished this file (it still has its temporary name).</summary>
+            public bool Downloading { get; }
         }
 
         public sealed class Pick
@@ -106,13 +120,18 @@ namespace LocalBloops.Laps
                 };
                 try
                 {
-                    foreach (var path in Directory.EnumerateFiles(folder.Path, "Garage 61 - *.csv", options))
+                    foreach (var path in Directory.EnumerateFiles(folder.Path, "Garage 61 - *", options))
                     {
+                        string name = Path.GetFileName(path);
+                        string? partial = PartialSuffixes.FirstOrDefault(s => name.EndsWith(s, StringComparison.OrdinalIgnoreCase));
+                        if (partial != null) name = name.Substring(0, name.Length - partial.Length);
+                        if (!name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (partial != null && !IsFresh(path)) continue; // an abandoned download
                         if (!seen.Add(Path.GetFullPath(path))) continue;
-                        var meta = Garage61Csv.ParseFileName(Path.GetFileNameWithoutExtension(path));
+                        var meta = Garage61Csv.ParseFileName(Path.GetFileNameWithoutExtension(name));
                         if (meta.Car.Length == 0 || meta.Track.Length == 0) continue;
                         if (!carWords.IsSubsetOf(Words(meta.Car)) || !trackWords.IsSubsetOf(Words(meta.Track))) continue;
-                        result.Add(new Candidate(path, meta.Driver, meta.Car, meta.Track, meta.LapTime));
+                        result.Add(new Candidate(path, meta.Driver, meta.Car, meta.Track, meta.LapTime, partial != null));
                     }
                 }
                 catch (Exception ex)
@@ -127,23 +146,54 @@ namespace LocalBloops.Laps
 
         /// <summary>
         /// The fastest matching export that loads and whose GPS track length agrees with the session.
-        /// Opens at most a few files, fastest first. Null when nothing fits.
+        /// Opens at most a few files, fastest first. Pick is null when nothing fits. A file that isn't
+        /// ready yet (just downloaded) is waited for, so this can block for a few seconds. Unreadable
+        /// names the fastest matching file that had to be skipped because it couldn't be read.
         /// </summary>
-        public static Pick? FindFastest(IReadOnlyCollection<SearchFolder> folders, SessionInfo session)
+        public static (Pick? Pick, string? Unreadable) FindFastest(IReadOnlyCollection<SearchFolder> folders, SessionInfo session)
         {
+            var clock = Stopwatch.StartNew();
+            bool waited = false;
+            while (true)
+            {
+                bool mayWait = clock.Elapsed < MaxWait;
+                var pick = TryFindFastest(folders, session, mayWait, out string? notReady, out string? unreadable);
+                if (notReady == null)
+                {
+                    if (waited) Log.Info($"Garage 61 auto-pick: waited {clock.ElapsedMilliseconds} ms for a file to be ready");
+                    return (pick, unreadable);
+                }
+                if (!waited) Log.Info($"Garage 61 auto-pick: waiting for {notReady}");
+                waited = true;
+                Thread.Sleep(RetryEvery);
+            }
+        }
+
+        /// <summary>One pass over the files. With mayWait, stops at a file worth waiting for and returns it in notReady.</summary>
+        private static Pick? TryFindFastest(IReadOnlyCollection<SearchFolder> folders, SessionInfo session, bool mayWait,
+            out string? notReady, out string? unreadable)
+        {
+            notReady = unreadable = null;
             var candidates = FindCandidates(folders, session);
-            Log.Info($"Garage 61 auto-pick: {candidates.Count} file(s) in {Describe(folders)} match '{session.TrackFullName}' / '{session.CarScreenName}' by name");
 
             foreach (var c in candidates.Take(MaxFilesToOpen))
             {
                 Garage61Csv.Result loaded;
                 try
                 {
+                    if (c.Downloading) throw new IOException("still downloading");
                     loaded = Garage61Csv.Load(c.Path);
                 }
                 catch (Exception ex)
                 {
+                    // IOException: in use by another program. Anything else in a new file: not all there yet.
+                    if (mayWait && (ex is IOException || IsFresh(c.Path)))
+                    {
+                        notReady = $"{Path.GetFileName(c.Path)} ({ex.Message})";
+                        return null;
+                    }
                     Log.Info($"Garage 61 auto-pick: skipping {Path.GetFileName(c.Path)}: {ex.Message}");
+                    unreadable ??= Path.GetFileName(c.Path);
                     continue;
                 }
 
@@ -155,10 +205,27 @@ namespace LocalBloops.Laps
                     continue;
                 }
 
-                Log.Info($"Garage 61 auto-pick: chose {Path.GetFileName(c.Path)} ({LapData.FormatLapTime(loaded.Lap.LapTime)})");
+                Log.Info($"Garage 61 auto-pick: chose {Path.GetFileName(c.Path)} ({LapData.FormatLapTime(loaded.Lap.LapTime)}), "
+                    + $"{candidates.Count} file(s) match '{session.TrackFullName}' / '{session.CarScreenName}' by name");
                 return new Pick(c.Path, loaded, candidates.Count);
             }
+            Log.Info($"Garage 61 auto-pick: nothing usable in {Describe(folders)}; {candidates.Count} file(s) match "
+                + $"'{session.TrackFullName}' / '{session.CarScreenName}' by name");
             return null;
+        }
+
+        /// <summary>Created or written moments ago, so it may still be on its way.</summary>
+        private static bool IsFresh(string path)
+        {
+            try
+            {
+                var limit = DateTime.UtcNow - FreshFor;
+                return File.GetLastWriteTimeUtc(path) > limit || File.GetCreationTimeUtc(path) > limit;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         /// <summary>Lower-case words with accents and punctuation removed: "Nürburgring (GP-Strecke)" → nurburgring, gp, strecke.</summary>

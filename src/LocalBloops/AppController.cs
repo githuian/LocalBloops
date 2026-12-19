@@ -528,6 +528,8 @@ namespace LocalBloops
 
         // ---- Garage 61 auto-pick ----
 
+        private int _garage61Search; // number of the newest search; UI thread only
+
         /// <summary>
         /// Looks in Downloads and the laps folder (with subfolders) for the fastest Garage 61 export of this
         /// track/car and makes it the reference. A Garage 61 lap the user loaded by hand for this track wins
@@ -537,8 +539,11 @@ namespace LocalBloops
         {
             var folders = Garage61AutoPick.FoldersFor(Settings.EffectiveLapsFolder);
             string folder = Garage61AutoPick.Describe(folders);
+            int search = ++_garage61Search;
             Task.Run(() => Garage61AutoPick.FindFastest(folders, session)).ContinueWith(t => Ui(() =>
             {
+                // A search can wait for a download to finish; a newer one has seen everything this one did.
+                if (search != _garage61Search) return;
                 if (t.IsFaulted)
                 {
                     Log.Error("Garage 61 auto-pick failed", t.Exception?.GetBaseException());
@@ -548,10 +553,13 @@ namespace LocalBloops
                 // The session may have moved on while the files were read.
                 if (_demoMode || _session?.ComboKey != session.ComboKey) return;
 
-                var pick = t.Result;
+                var (pick, unreadable) = t.Result;
                 if (pick == null)
                 {
-                    if (userAsked)
+                    if (userAsked && unreadable != null)
+                        _tray?.Notify("Couldn't read the Garage 61 lap",
+                            $"{unreadable} matches, but it's still downloading, in use or incomplete. Try again in a moment.");
+                    else if (userAsked)
                         _tray?.Notify("No Garage 61 lap found",
                             $"No Garage 61 CSV in {folder} matches {session.Describe()}. Download one from Garage 61 first.");
                     WarnIfTrackMismatch();
@@ -573,7 +581,8 @@ namespace LocalBloops
                 {
                     var lap = pick.Result.Lap;
                     _tray?.Notify("Garage 61 lap picked",
-                        $"{LapData.FormatLapTime(lap.LapTime)} · {Garage61Driver(pick.Result, pick.Path)} · fastest of {pick.Matches} matching file(s)");
+                        $"{LapData.FormatLapTime(lap.LapTime)} · {Garage61Driver(pick.Result, pick.Path)} · fastest of {pick.Matches} matching file(s)"
+                        + (userAsked && unreadable != null ? $". Skipped a file that couldn't be read: {unreadable}" : ""));
                 }
             }), TaskScheduler.Default);
         }
