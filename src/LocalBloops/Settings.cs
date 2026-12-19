@@ -67,8 +67,13 @@ namespace LocalBloops
 
         /// <summary>Make the overlay a normal app window so VR window-pinning tools can list it.</summary>
         public bool PinnableWindow { get; set; }
-        /// <summary>Speed chart visibility when no car is known, or for a car that hasn't set its own.</summary>
-        public bool ShowSpeedChart { get; set; } = true;
+        /// <summary>
+        /// Speed chart visibility when no car is known, or for a car that hasn't set its own. Hidden by
+        /// default. Saved under a new name because older versions wrote their default, "ShowSpeedChart":
+        /// true, into every settings file, which would keep the chart on after an upgrade.
+        /// </summary>
+        [JsonPropertyName("ShowSpeedChartDefault")]
+        public bool ShowSpeedChart { get; set; }
 
         /// <summary>Speed chart visibility per car, keyed by iRacing CarPath.</summary>
         public Dictionary<string, bool> CarShowSpeedChart { get; set; } = new Dictionary<string, bool>();
