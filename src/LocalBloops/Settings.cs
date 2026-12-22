@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using LocalBloops.Laps;
 
 namespace LocalBloops
@@ -125,38 +126,131 @@ namespace LocalBloops
 
         private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true };
 
-        public static Settings Load()
+        /// <summary>Settings this version doesn't know (saved by a newer one), kept so a save doesn't drop them.</summary>
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? Unknown { get; set; }
+
+        /// <summary>What to tell the user when settings.json couldn't be used at startup; null when all was well.</summary>
+        [JsonIgnore]
+        public string? LoadProblem { get; private set; }
+
+        private readonly object _saveLock = new object();
+        private string _path = AppPaths.SettingsFile;
+        private string? _lastWritten;
+        /// <summary>There's a settings.json we couldn't read. It's set aside, not overwritten, by the next save.</summary>
+        private bool _unreadFile;
+
+        private static string BackupOf(string path) => path + ".bak";
+
+        /// <summary>
+        /// Reads settings.json, or the backup of the save before it when that can't be read. Defaults are
+        /// used only when there's nothing readable, and even then the unreadable file is kept.
+        /// </summary>
+        public static Settings Load(string? path = null)
         {
-            try
+            path ??= AppPaths.SettingsFile;
+            var s = TryRead(path);
+            if (s == null)
             {
-                if (File.Exists(AppPaths.SettingsFile))
+                bool unread = File.Exists(path);
+                s = TryRead(BackupOf(path));
+                if (s != null)
                 {
-                    var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(AppPaths.SettingsFile), Json);
-                    if (s != null)
-                    {
-                        Log.Info($"Settings loaded from {AppPaths.SettingsFile} ({s.CarBounds?.Count ?? 0} car layouts)");
-                        return s;
-                    }
+                    s.LoadProblem = "The settings file was missing or unreadable, so your settings were restored from the backup.";
+                    Log.Info($"Settings restored from {BackupOf(path)}");
                 }
-                Log.Info($"No settings at {AppPaths.SettingsFile}; using defaults");
+                else
+                {
+                    s = new Settings();
+                    if (unread)
+                        s.LoadProblem = "The settings file couldn't be read, so LocalBloops started with default settings. "
+                            + "The unreadable file is kept in the same folder.";
+                    Log.Info($"No usable settings at {path}; using defaults");
+                }
+                s._unreadFile = unread;
             }
-            catch (Exception ex)
-            {
-                Log.Error("Loading settings failed; using defaults", ex);
-            }
-            return new Settings();
+            s._path = path;
+            return s;
         }
 
+        /// <summary>Null when the file is missing or can't be used. A locked file is retried for about 3 s.</summary>
+        private static Settings? TryRead(string path)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (!File.Exists(path)) return null;
+                    var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Json);
+                    if (s == null) throw new JsonException("The file holds no settings.");
+                    Log.Info($"Settings loaded from {path} ({s.CarBounds?.Count ?? 0} car layouts)");
+                    return s;
+                }
+                catch (Exception ex) when (attempt < 15 && (ex is IOException || ex is UnauthorizedAccessException))
+                {
+                    Thread.Sleep(200);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Loading settings from {path} failed", ex);
+                    return null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Writes a temporary file and swaps it in, so being closed or losing power mid-save leaves the old
+        /// settings intact. The previous version is kept as settings.json.bak.
+        /// </summary>
         public void Save()
         {
-            try
+            lock (_saveLock)
             {
-                Directory.CreateDirectory(AppPaths.Root);
-                File.WriteAllText(AppPaths.SettingsFile, JsonSerializer.Serialize(this, Json));
+                try
+                {
+                    string json = JsonSerializer.Serialize(this, Json);
+                    if (json == _lastWritten && File.Exists(_path)) return;
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                    string temp = _path + ".tmp";
+                    using (var f = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        f.Write(Encoding.UTF8.GetBytes(json));
+                        f.Flush(flushToDisk: true);
+                    }
+
+                    if (_unreadFile && File.Exists(_path))
+                    {
+                        string aside = $"{_path}.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}";
+                        File.Move(_path, aside);
+                        Log.Info($"Kept the unreadable settings file as {aside}");
+                    }
+                    _unreadFile = false;
+
+                    SwapIn(temp);
+                    _lastWritten = json;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Saving settings failed", ex);
+                }
             }
-            catch (Exception ex)
+        }
+
+        private void SwapIn(string temp)
+        {
+            for (int attempt = 1; ; attempt++)
             {
-                Log.Error("Saving settings failed", ex);
+                try
+                {
+                    if (File.Exists(_path)) File.Replace(temp, _path, BackupOf(_path), ignoreMetadataErrors: true);
+                    else File.Move(temp, _path);
+                    return;
+                }
+                catch (Exception ex) when (attempt < 5 && (ex is IOException || ex is UnauthorizedAccessException))
+                {
+                    Thread.Sleep(50); // a virus scanner or backup tool has it open for a moment
+                }
             }
         }
     }

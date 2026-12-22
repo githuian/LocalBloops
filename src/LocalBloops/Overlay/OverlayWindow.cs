@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace LocalBloops.Overlay
 {
@@ -21,6 +22,7 @@ namespace LocalBloops.Overlay
         private readonly Border _frame;
         private readonly DispatcherTimer _topmostTimer;
         private readonly DispatcherTimer _saveTimer;
+        private readonly DispatcherTimer _displayTimer;
         private string? _carPath;
         private bool _applyingBounds;
         private IntPtr _hwnd;
@@ -60,6 +62,12 @@ namespace LocalBloops.Overlay
             {
                 _saveTimer.Stop();
                 SaveBounds();
+            };
+            _displayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+            _displayTimer.Tick += (_, _) =>
+            {
+                _displayTimer.Stop();
+                RestoreSavedBounds();
             };
 
             _frame = new Border
@@ -106,13 +114,58 @@ namespace LocalBloops.Overlay
             // Hooked after the initial bounds are applied so startup doesn't count as a change.
             LocationChanged += (_, _) => OnBoundsChanged();
             SizeChanged += (_, _) => OnBoundsChanged();
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         }
 
+        /// <summary>
+        /// Only a move or resize while unlocked is the user's. Windows also moves windows by itself, e.g.
+        /// when a monitor or headset turns on or off, and that mustn't replace the car's saved layout.
+        /// </summary>
         private void OnBoundsChanged()
         {
-            if (_applyingBounds) return;
+            if (_applyingBounds || !IsUnlocked) return;
             _saveTimer.Stop();
             _saveTimer.Start();
+        }
+
+        /// <summary>Saves a move or resize that's still waiting for the save timer.</summary>
+        private void SavePendingBounds()
+        {
+            if (!_saveTimer.IsEnabled) return;
+            _saveTimer.Stop();
+            SaveBounds();
+        }
+
+        /// <summary>Once Windows has finished rearranging the screens, go back to the car's saved layout.</summary>
+        private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _displayTimer.Stop();
+                _displayTimer.Start();
+            }));
+        }
+
+        private void RestoreSavedBounds()
+        {
+            var b = _controller.Settings.GetCarBounds(_carPath);
+            if (b == null || IsUnlocked) return;
+            ApplyBounds(b);
+            Log.Info($"Screens changed: put the overlay back at {Left:0},{Top:0} {Width:0}x{Height:0} for '{_carPath}'");
+        }
+
+        private void ApplyBounds(OverlayBounds b)
+        {
+            _applyingBounds = true;
+            try
+            {
+                SetBoundsFrom(b);
+                EnsureOnScreen();
+            }
+            finally
+            {
+                _applyingBounds = false;
+            }
         }
 
         /// <summary>
@@ -128,12 +181,7 @@ namespace LocalBloops.Overlay
                 Log.Info($"ApplyCar '{carPath}': already on this car, nothing to do");
                 return null;
             }
-            if (_saveTimer.IsEnabled)
-            {
-                // Pending change belongs to the previous car.
-                _saveTimer.Stop();
-                SaveBounds();
-            }
+            SavePendingBounds(); // a pending change belongs to the previous car
             string? previous = _carPath;
             _carPath = carPath;
 
@@ -143,18 +191,9 @@ namespace LocalBloops.Overlay
                 Log.Info($"ApplyCar '{previous}' -> '{carPath}': no saved layout, staying at {Left:0},{Top:0} {Width:0}x{Height:0}");
                 return false;
             }
-            _applyingBounds = true;
-            try
-            {
-                SetBoundsFrom(b);
-                EnsureOnScreen();
-                Log.Info($"ApplyCar '{previous}' -> '{carPath}': moved to {Left:0},{Top:0} {Width:0}x{Height:0}");
-                return true;
-            }
-            finally
-            {
-                _applyingBounds = false;
-            }
+            ApplyBounds(b);
+            Log.Info($"ApplyCar '{previous}' -> '{carPath}': moved to {Left:0},{Top:0} {Width:0}x{Height:0}");
+            return true;
         }
 
         /// <summary>Until a car is known, the overlay sits at the bottom centre of the primary screen.</summary>
@@ -240,7 +279,7 @@ namespace LocalBloops.Overlay
                 if (_resizeEdge != 0) NativeMethods.ReleaseCapture();
                 NativeMethods.SetExStyle(_hwnd, NativeMethods.WS_EX_TRANSPARENT, 0);
                 _frame.BorderBrush = Brushes.Transparent;
-                SaveBounds();
+                SavePendingBounds();
                 _controller.RefreshOverlayVisibility(); // may hide again if iRacing isn't in a session
             }
             _controller.OnTrayStateChanged();
@@ -263,7 +302,7 @@ namespace LocalBloops.Overlay
             else if (!show && IsVisible) Hide();
         }
 
-        public void SaveBounds()
+        private void SaveBounds()
         {
             var s = _controller.Settings;
             if (_carPath == null)
@@ -285,11 +324,9 @@ namespace LocalBloops.Overlay
         {
             Log.Info($"Overlay window closed (car '{_carPath}')");
             _topmostTimer.Stop();
-            if (_saveTimer.IsEnabled)
-            {
-                _saveTimer.Stop();
-                SaveBounds();
-            }
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            _displayTimer.Stop();
+            SavePendingBounds();
             if (_hwnd != IntPtr.Zero)
             {
                 NativeMethods.UnregisterHotKey(_hwnd, HotkeyUnlock);

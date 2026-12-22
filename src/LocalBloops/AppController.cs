@@ -126,6 +126,7 @@ namespace LocalBloops
 
             _tray = new TrayIcon(this);
             if (_overlay?.HotkeyError != null) _tray.Notify("Hotkey unavailable", _overlay.HotkeyError);
+            if (Settings.LoadProblem != null) _tray.Notify("Settings file problem", Settings.LoadProblem);
 
             _live.ConnectionChanged += c => { if (!_demoMode) OnConnectionChanged(c); };
             _live.SessionInfoChanged += s =>
@@ -988,8 +989,7 @@ namespace LocalBloops
             _demoMode = false;
             _demo.Dispose();
             _live.Dispose();
-            _overlay?.SaveBounds();
-            _overlay?.Close();
+            _overlay?.Close(); // saves a move that's still pending
             _tray?.Dispose();
             Settings.Save();
         }

@@ -84,7 +84,7 @@ end;
 
 function SettingsExist(): Boolean;
 begin
-  Result := FileExists(DataDir() + '\settings.json');
+  Result := FileExists(DataDir() + '\settings.json') or FileExists(DataDir() + '\settings.json.bak');
 end;
 
 function LapsExist(): Boolean;
@@ -164,7 +164,13 @@ begin
     Exit;
   BackupDir := DataDir() + '\backup-' + GetDateTimeString('yyyymmdd-hhnnss', #0, #0);
   if SettingsExist() and not KeepSettings() then
-    MoveToBackup(DataDir() + '\settings.json', BackupDir, 'settings.json');
+  begin
+    { The app falls back to its own backup when settings.json is missing, so move both. }
+    if FileExists(DataDir() + '\settings.json') then
+      MoveToBackup(DataDir() + '\settings.json', BackupDir, 'settings.json');
+    if FileExists(DataDir() + '\settings.json.bak') then
+      MoveToBackup(DataDir() + '\settings.json.bak', BackupDir, 'settings.json.bak');
+  end;
   if LapsExist() and not KeepLaps() then
     MoveToBackup(DataDir() + '\laps', BackupDir, 'laps');
 end;

@@ -163,10 +163,14 @@ and fully scans only the files for the current one. What it learns is cached in
 `%LocalAppData%\LocalBloops\ibt-index.json` (by path, size and modified time), so later searches only open new
 or changed files.
 
-Settings (overlay bounds, units, options) are stored in `%LocalAppData%\LocalBloops\settings.json`.
+Settings (overlay bounds, units, options) are stored in `%LocalAppData%\LocalBloops\settings.json`, with the
+previous save next to it as `settings.json.bak`. If the main file is missing or can't be read, the backup is used
+and a notification says so. An unreadable file is kept as `settings.json.unreadable-<date>`. To reset the
+settings by hand, quit LocalBloops and delete both `settings.json` and `settings.json.bak`.
 
 The overlay's position and size are saved per car (by iRacing `CarPath`) and saved automatically
-half a second after you stop moving or resizing it. When you switch cars, the overlay jumps to that car's saved
+half a second after you stop moving or resizing it. Moves Windows makes while the overlay is locked, for example
+when a monitor turns off, aren't saved, and the overlay goes back to the car's saved position. When you switch cars, the overlay jumps to that car's saved
 bounds, and a tray notification says the saved position was loaded for that car. A car you haven't placed yet keeps the overlay where it is until you move or resize it, and a notification says that car has no saved position yet.
 Until a car is loaded, the overlay sits at the bottom centre of the primary screen.
 
