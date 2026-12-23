@@ -22,7 +22,7 @@ namespace LocalBloops.Telemetry
         public float LapDistPct;
         public float LapDist;
         public float Speed;      // m/s
-        public float Throttle;   // 0..1
+        public float Throttle;   // 0..1, without the car's own blips when iRacing reports the raw pedal
         public float Brake;      // 0..1
         public int Gear;
         public float Steer;      // rad
@@ -71,7 +71,7 @@ namespace LocalBloops.Telemetry
     /// <summary>Resolves var offsets once per connection/file and decodes records into frames.</summary>
     public sealed class VarLayout
     {
-        public VarAccessor SessionTime, Lap, LapDistPct, LapDist, Speed, Throttle, Brake, Gear,
+        public VarAccessor SessionTime, Lap, LapDistPct, LapDist, Speed, Throttle, ThrottleRaw, Brake, Gear,
             SteeringWheelAngle, OnPitRoad, PlayerTrackSurface, IsOnTrack;
 
         public static VarLayout Build(IEnumerable<IrsdkVarHeader> headers)
@@ -90,6 +90,7 @@ namespace LocalBloops.Telemetry
                 LapDist = Get("LapDist"),
                 Speed = Get("Speed"),
                 Throttle = Get("Throttle"),
+                ThrottleRaw = Get("ThrottleRaw"),
                 Brake = Get("Brake"),
                 Gear = Get("Gear"),
                 SteeringWheelAngle = Get("SteeringWheelAngle"),
@@ -101,6 +102,7 @@ namespace LocalBloops.Telemetry
 
         public TelemetryFrame Read(ReadOnlySpan<byte> rec)
         {
+            double throttle = Throttle.Read(rec, 0);
             return new TelemetryFrame
             {
                 SessionTime = SessionTime.Read(rec, 0),
@@ -108,7 +110,8 @@ namespace LocalBloops.Telemetry
                 LapDistPct = (float)LapDistPct.Read(rec, -1),
                 LapDist = (float)LapDist.Read(rec, 0),
                 Speed = (float)Speed.Read(rec, 0),
-                Throttle = (float)Throttle.Read(rec, 0),
+                // The lower of the two: a blip is throttle the pedal didn't ask for. Without a raw value, as reported.
+                Throttle = (float)Math.Min(throttle, ThrottleRaw.Read(rec, throttle)),
                 Brake = (float)Brake.Read(rec, 0),
                 Gear = (int)Gear.Read(rec, 0),
                 Steer = (float)SteeringWheelAngle.Read(rec, 0),

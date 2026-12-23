@@ -28,9 +28,14 @@ namespace LocalBloops
             Kind = kind;
             Label = label;
             AutoPicked = autoPicked;
+            Throttle = BlipFilter.WithoutBlips(lap);
         }
 
         public LapData Lap { get; }
+
+        /// <summary>The lap's throttle as drawn: without downshift blips.</summary>
+        public float[] Throttle { get; }
+
         public ReferenceKind Kind { get; }
         public string Label { get; }
 

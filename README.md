@@ -115,6 +115,9 @@ The app runs from the tray icon; the top of its menu shows the version (and *Deb
 - **Reference:** the reference lap time and where it came from (`Local PB`, `Last lap`, `IBT …`, `G61 <driver>`).
 - **Speed trace and throttle/brake traces:** they cover 150 m behind to 500 m ahead of the car. The
   reference is drawn dimmed and your live inputs bright, and the traces wrap across start/finish.
+  The car's automatic downshift blips are left out: your live throttle never shows more than the pedal
+  itself (iRacing's `ThrottleRaw`), and short throttle spikes at a downshift while braking are hidden in the
+  reference, including ones the driver made by foot. Files on disk aren't changed.
 
 ## Garage 61 CSV import
 

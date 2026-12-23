@@ -257,7 +257,7 @@ namespace LocalBloops.Overlay
             if (reference != null)
             {
                 bool fill = _controller.Settings.FillReferenceTraces;
-                DrawReference(dc, ThrottleRef, r, tw, reference.Throttle, Y, fill ? ThrottleFill : null);
+                DrawReference(dc, ThrottleRef, r, tw, st.Reference!.Throttle, Y, fill ? ThrottleFill : null);
                 DrawReference(dc, BrakeRef, r, tw, reference.Brake, Y, fill ? BrakeFill : null);
             }
             DrawLive(dc, ThrottleLive, r, tw, st.Live, s => s.Throttle, st.Frame.Throttle, Y);
