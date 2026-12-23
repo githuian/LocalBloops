@@ -134,6 +134,10 @@ namespace LocalBloops
         [JsonIgnore]
         public string? LoadProblem { get; private set; }
 
+        /// <summary>Raised with the reason when saving starts to fail; not again until a save has worked.</summary>
+        public event Action<string>? SaveFailed;
+        private bool _saveFailing;
+
         private readonly object _saveLock = new object();
         private string _path = AppPaths.SettingsFile;
         private string? _lastWritten;
@@ -204,6 +208,7 @@ namespace LocalBloops
         /// </summary>
         public void Save()
         {
+            string? problem = null;
             lock (_saveLock)
             {
                 try
@@ -229,12 +234,16 @@ namespace LocalBloops
 
                     SwapIn(temp);
                     _lastWritten = json;
+                    _saveFailing = false;
                 }
                 catch (Exception ex)
                 {
                     Log.Error("Saving settings failed", ex);
+                    if (!_saveFailing) problem = ex.Message;
+                    _saveFailing = true;
                 }
             }
+            if (problem != null) SaveFailed?.Invoke(problem);
         }
 
         private void SwapIn(string temp)

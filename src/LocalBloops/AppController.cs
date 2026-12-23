@@ -128,6 +128,9 @@ namespace LocalBloops
             if (_overlay?.HotkeyError != null) _tray.Notify("Hotkey unavailable", _overlay.HotkeyError);
             if (Settings.LoadProblem != null) _tray.Notify("Settings file problem", Settings.LoadProblem);
 
+            Settings.SaveFailed += message => Ui(() => _tray?.Notify("Couldn't save settings",
+                $"Your latest changes will be lost if this keeps failing. LocalBloops tries again at the next change and when it closes. {message}"));
+
             _live.ConnectionChanged += c => { if (!_demoMode) OnConnectionChanged(c); };
             _live.SessionInfoChanged += s =>
             {
@@ -267,17 +270,17 @@ namespace LocalBloops
         /// The overlay is owned by the sim window while it exists; if Windows takes the overlay down
         /// with the sim, build a new one rather than leaving the app without an overlay.
         /// </summary>
-        private void CreateOverlay()
+        private void CreateOverlay(OverlayBounds? previous = null)
         {
             Log.Info($"Creating overlay window (session car '{_session?.CarPath}')");
-            var overlay = new OverlayWindow(this);
+            var overlay = new OverlayWindow(this, previous);
             overlay.Closed += (_, _) =>
             {
                 if (_disposed || _overlay != overlay) return;
                 _ui.BeginInvoke(new Action(() =>
                 {
                     if (_disposed) return;
-                    CreateOverlay();
+                    CreateOverlay(overlay.LastBounds);
                     _tray?.Refresh();
                 }));
             };
@@ -378,7 +381,7 @@ namespace LocalBloops
                         _tray?.Notify("Overlay position loaded", $"Using your saved overlay position and size for {carName}.");
                     else if (applied == false)
                         _tray?.Notify("No saved overlay position",
-                            $"{carName} has no saved position yet. Unlock the overlay (Ctrl+Shift+L) and move it to save one for this car.");
+                            $"{carName} has no saved position yet. Press Ctrl+Shift+L to unlock the overlay, move it if you like, then press it again to save.");
                 });
             }
             if (old?.ComboKey == info.ComboKey) return;

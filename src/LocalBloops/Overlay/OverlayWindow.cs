@@ -28,7 +28,8 @@ namespace LocalBloops.Overlay
         private IntPtr _hwnd;
         private HwndSource? _source;
 
-        public OverlayWindow(AppController controller)
+        /// <param name="previous">Where the overlay this one replaces was, for a car without a saved layout.</param>
+        public OverlayWindow(AppController controller, OverlayBounds? previous = null)
         {
             _controller = controller;
             var s = controller.Settings;
@@ -53,7 +54,8 @@ namespace LocalBloops.Overlay
             if (string.IsNullOrEmpty(_carPath)) _carPath = null;
             var carBounds = s.GetCarBounds(_carPath);
             if (carBounds != null) SetBoundsFrom(carBounds);
-            else if (_carPath == null) PlaceBottomCenter();
+            else if (previous != null) SetBoundsFrom(previous);
+            else PlaceBottomCenter();
             EnsureOnScreen();
 
             // Auto-save shortly after the user stops moving/resizing, so a drag isn't a write per pixel.
@@ -112,21 +114,43 @@ namespace LocalBloops.Overlay
             AssertTopmost();
 
             // Hooked after the initial bounds are applied so startup doesn't count as a change.
+            RememberBounds();
             LocationChanged += (_, _) => OnBoundsChanged();
             SizeChanged += (_, _) => OnBoundsChanged();
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         }
 
         /// <summary>
-        /// Only a move or resize while unlocked is the user's. Windows also moves windows by itself, e.g.
-        /// when a monitor or headset turns on or off, and that mustn't replace the car's saved layout.
+        /// Only a move or resize by dragging is the user's. Windows also moves windows by itself, locked or
+        /// not, e.g. when a monitor or headset turns on or off, and that mustn't replace the car's saved layout.
         /// </summary>
         private void OnBoundsChanged()
         {
-            if (_applyingBounds || !IsUnlocked) return;
+            RememberBounds();
+            if (_applyingBounds || !IsUserDragging) return;
+            QueueSave();
+        }
+
+        private void QueueSave()
+        {
             _saveTimer.Stop();
             _saveTimer.Start();
         }
+
+        /// <summary>The user is dragging the overlay (Windows' own move loop) or one of its edges (ours).</summary>
+        private bool IsUserDragging => IsUnlocked && (_inMoveLoop || _resizeEdge != 0);
+        private bool _inMoveLoop;
+
+        /// <summary>Where the overlay last was; still valid after Windows has destroyed the window.</summary>
+        public OverlayBounds? LastBounds { get; private set; }
+
+        private void RememberBounds() => LastBounds = new OverlayBounds
+        {
+            Left = Left,
+            Top = Top,
+            Width = ActualWidth > 0 ? ActualWidth : Width,
+            Height = ActualHeight > 0 ? ActualHeight : Height,
+        };
 
         /// <summary>Saves a move or resize that's still waiting for the save timer.</summary>
         private void SavePendingBounds()
@@ -148,8 +172,10 @@ namespace LocalBloops.Overlay
 
         private void RestoreSavedBounds()
         {
+            if (IsUserDragging) return; // where it's dropped gets saved
+            SavePendingBounds();
             var b = _controller.Settings.GetCarBounds(_carPath);
-            if (b == null || IsUnlocked) return;
+            if (b == null) return;
             ApplyBounds(b);
             Log.Info($"Screens changed: put the overlay back at {Left:0},{Top:0} {Width:0}x{Height:0} for '{_carPath}'");
         }
@@ -170,7 +196,7 @@ namespace LocalBloops.Overlay
 
         /// <summary>
         /// Switches to the car's saved position and size. A car without saved bounds keeps the
-        /// overlay where it is; moving or resizing it then saves bounds for that car.
+        /// overlay where it is; moving, resizing or just locking it then saves bounds for that car.
         /// Returns true when a saved layout was applied, false when the car has none, and null
         /// when the car didn't change.
         /// </summary>
@@ -280,6 +306,8 @@ namespace LocalBloops.Overlay
                 NativeMethods.SetExStyle(_hwnd, NativeMethods.WS_EX_TRANSPARENT, 0);
                 _frame.BorderBrush = Brushes.Transparent;
                 SavePendingBounds();
+                // Locking accepts the position on screen, even if this car's overlay was never moved.
+                if (_carPath != null && _controller.Settings.GetCarBounds(_carPath) == null) SaveBounds();
                 _controller.RefreshOverlayVisibility(); // may hide again if iRacing isn't in a session
             }
             _controller.OnTrayStateChanged();
@@ -357,6 +385,9 @@ namespace LocalBloops.Overlay
                 if (_resizeEdge != 0) return new IntPtr(_resizeEdge);
                 return new IntPtr(IsUnlocked ? HitTest(lParam) : NativeMethods.HTTRANSPARENT);
             }
+
+            if (msg == NativeMethods.WM_ENTERSIZEMOVE) _inMoveLoop = true;
+            else if (msg == NativeMethods.WM_EXITSIZEMOVE) _inMoveLoop = false;
 
             // The window has no WS_THICKFRAME (it's a transparent layered popup), so Windows ignores
             // sizing hit-test codes. Edge/corner drags are done here instead: capture the mouse on

@@ -19,6 +19,8 @@ namespace LocalBloops.Overlay
         public const uint SWP_NOOWNERZORDER = 0x0200;
 
         public const int WM_HOTKEY = 0x0312;
+        public const int WM_ENTERSIZEMOVE = 0x0231;
+        public const int WM_EXITSIZEMOVE = 0x0232;
         public const int WM_NCHITTEST = 0x0084;
         public const int WM_NCLBUTTONDOWN = 0x00A1;
         public const int WM_MOUSEMOVE = 0x0200;
