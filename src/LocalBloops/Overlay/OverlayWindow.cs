@@ -18,6 +18,13 @@ namespace LocalBloops.Overlay
         private const int HotkeyUnlock = 0xB10C;
         private const int HotkeyHide = 0xB10D;
 
+        private static readonly TimeSpan DragSaveDelay = TimeSpan.FromMilliseconds(500);
+        /// <summary>
+        /// Longer than for a drag: Windows can move the overlay a moment before it reports the screen change
+        /// that caused the move.
+        /// </summary>
+        private static readonly TimeSpan OtherMoveSaveDelay = TimeSpan.FromSeconds(2);
+
         private readonly AppController _controller;
         private readonly Border _frame;
         private readonly DispatcherTimer _topmostTimer;
@@ -25,6 +32,8 @@ namespace LocalBloops.Overlay
         private readonly DispatcherTimer _displayTimer;
         private string? _carPath;
         private bool _applyingBounds;
+        /// <summary>The overlay's own place is on a screen that's off, so it's shown somewhere else for now.</summary>
+        private bool _displaced;
         private IntPtr _hwnd;
         private HwndSource? _source;
 
@@ -52,14 +61,13 @@ namespace LocalBloops.Overlay
             Height = Math.Max(MinHeight, s.Height);
             _carPath = controller.Session?.CarPath;
             if (string.IsNullOrEmpty(_carPath)) _carPath = null;
-            var carBounds = s.GetCarBounds(_carPath);
-            if (carBounds != null) SetBoundsFrom(carBounds);
-            else if (previous != null) SetBoundsFrom(previous);
+            var bounds = s.GetBounds(_carPath) ?? previous;
+            if (bounds != null) SetBoundsFrom(bounds);
             else PlaceBottomCenter();
-            EnsureOnScreen();
+            _displaced = EnsureOnScreen();
 
             // Auto-save shortly after the user stops moving/resizing, so a drag isn't a write per pixel.
-            _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _saveTimer = new DispatcherTimer();
             _saveTimer.Tick += (_, _) =>
             {
                 _saveTimer.Stop();
@@ -121,27 +129,33 @@ namespace LocalBloops.Overlay
         }
 
         /// <summary>
-        /// Only a move or resize by dragging is the user's. Windows also moves windows by itself, locked or
-        /// not, e.g. when a monitor or headset turns on or off, and that mustn't replace the car's saved layout.
+        /// Any move or resize of the unlocked overlay is the user's: a drag, a keyboard shortcut or a window
+        /// tool. Except while the screens are changing, e.g. a monitor or headset turning on or off: then
+        /// Windows moves windows by itself, and that mustn't replace the saved layout.
         /// </summary>
         private void OnBoundsChanged()
         {
+            bool dragging = IsUserDragging;
+            if (!dragging && IsDragWaiting) SavePendingBounds(); // where it was dropped, not where it is now
             RememberBounds();
-            if (_applyingBounds || !IsUserDragging) return;
-            QueueSave();
-        }
-
-        private void QueueSave()
-        {
+            if (_applyingBounds || (!dragging && (!IsUnlocked || _displayTimer.IsEnabled))) return;
+            _displaced = false;
             _saveTimer.Stop();
+            _saveTimer.Interval = dragging ? DragSaveDelay : OtherMoveSaveDelay;
             _saveTimer.Start();
         }
 
-        /// <summary>The user is dragging the overlay (Windows' own move loop) or one of its edges (ours).</summary>
-        private bool IsUserDragging => IsUnlocked && (_inMoveLoop || _resizeEdge != 0);
+        /// <summary>
+        /// The user is dragging the overlay (Windows' own move loop) or one of its edges (ours). Only starts
+        /// while unlocked, but a move goes on until the button is released, even if it's locked before that.
+        /// </summary>
+        private bool IsUserDragging => _inMoveLoop || _resizeEdge != 0;
         private bool _inMoveLoop;
 
-        /// <summary>Where the overlay last was; still valid after Windows has destroyed the window.</summary>
+        /// <summary>A finished drag is waiting to be saved. Unlike any other move, that one is surely the user's.</summary>
+        private bool IsDragWaiting => _saveTimer.IsEnabled && _saveTimer.Interval == DragSaveDelay;
+
+        /// <summary>Where the overlay is, or last was: still valid after Windows has destroyed the window.</summary>
         public OverlayBounds? LastBounds { get; private set; }
 
         private void RememberBounds() => LastBounds = new OverlayBounds
@@ -160,11 +174,13 @@ namespace LocalBloops.Overlay
             SaveBounds();
         }
 
-        /// <summary>Once Windows has finished rearranging the screens, go back to the car's saved layout.</summary>
+        /// <summary>Once Windows has finished rearranging the screens, go back to the saved layout.</summary>
         private void OnDisplaySettingsChanged(object? sender, EventArgs e)
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (IsDragWaiting) SavePendingBounds();
+                else _saveTimer.Stop(); // most likely Windows' own move, made for this change
                 _displayTimer.Stop();
                 _displayTimer.Start();
             }));
@@ -174,7 +190,7 @@ namespace LocalBloops.Overlay
         {
             if (IsUserDragging) return; // where it's dropped gets saved
             SavePendingBounds();
-            var b = _controller.Settings.GetCarBounds(_carPath);
+            var b = _controller.Settings.GetBounds(_carPath);
             if (b == null) return;
             ApplyBounds(b);
             Log.Info($"Screens changed: put the overlay back at {Left:0},{Top:0} {Width:0}x{Height:0} for '{_carPath}'");
@@ -186,7 +202,7 @@ namespace LocalBloops.Overlay
             try
             {
                 SetBoundsFrom(b);
-                EnsureOnScreen();
+                _displaced = EnsureOnScreen();
             }
             finally
             {
@@ -197,6 +213,7 @@ namespace LocalBloops.Overlay
         /// <summary>
         /// Switches to the car's saved position and size. A car without saved bounds keeps the
         /// overlay where it is; moving, resizing or just locking it then saves bounds for that car.
+        /// Null means no car is known any more.
         /// Returns true when a saved layout was applied, false when the car has none, and null
         /// when the car didn't change.
         /// </summary>
@@ -211,7 +228,7 @@ namespace LocalBloops.Overlay
             string? previous = _carPath;
             _carPath = carPath;
 
-            var b = _controller.Settings.GetCarBounds(carPath);
+            var b = _controller.Settings.GetBounds(carPath);
             if (b == null)
             {
                 Log.Info($"ApplyCar '{previous}' -> '{carPath}': no saved layout, staying at {Left:0},{Top:0} {Width:0}x{Height:0}");
@@ -222,7 +239,7 @@ namespace LocalBloops.Overlay
             return true;
         }
 
-        /// <summary>Until a car is known, the overlay sits at the bottom centre of the primary screen.</summary>
+        /// <summary>Until a car is known or the user puts it elsewhere, the overlay sits at the bottom centre of the primary screen.</summary>
         private void PlaceBottomCenter()
         {
             const double margin = 40;
@@ -306,8 +323,10 @@ namespace LocalBloops.Overlay
                 NativeMethods.SetExStyle(_hwnd, NativeMethods.WS_EX_TRANSPARENT, 0);
                 _frame.BorderBrush = Brushes.Transparent;
                 SavePendingBounds();
-                // Locking accepts the position on screen, even if this car's overlay was never moved.
-                if (_carPath != null && _controller.Settings.GetCarBounds(_carPath) == null) SaveBounds();
+                // Locking means "keep it here", even if the overlay wasn't moved. But when it's only here
+                // because its own screen is off, the saved layout stays.
+                bool elsewhere = _displaced || _displayTimer.IsEnabled;
+                if (!elsewhere || _controller.Settings.GetBounds(_carPath) == null) SaveBounds();
                 _controller.RefreshOverlayVisibility(); // may hide again if iRacing isn't in a session
             }
             _controller.OnTrayStateChanged();
@@ -332,20 +351,11 @@ namespace LocalBloops.Overlay
 
         private void SaveBounds()
         {
+            if (LastBounds is not OverlayBounds b) return;
             var s = _controller.Settings;
-            if (_carPath == null)
-            {
-                // No car yet: the position is always bottom centre, so only the size is kept.
-                s.Width = ActualWidth > 0 ? ActualWidth : Width;
-                s.Height = ActualHeight > 0 ? ActualHeight : Height;
-                s.Save();
-                return;
-            }
-            s.SetBounds(_carPath, Left, Top,
-                ActualWidth > 0 ? ActualWidth : Width,
-                ActualHeight > 0 ? ActualHeight : Height);
+            s.SetBounds(_carPath, b.Left, b.Top, b.Width, b.Height);
             s.Save();
-            Log.Info($"Saved layout for '{_carPath}': {Left:0},{Top:0} {ActualWidth:0}x{ActualHeight:0}");
+            Log.Info($"Saved layout for '{_carPath ?? "no car"}': {b.Left:0},{b.Top:0} {b.Width:0}x{b.Height:0}");
         }
 
         protected override void OnClosed(EventArgs e)
@@ -499,15 +509,16 @@ namespace LocalBloops.Overlay
             return NativeMethods.HTCAPTION;
         }
 
-        private void EnsureOnScreen()
+        /// <summary>Moves the overlay to the top left when its place isn't on any screen. Returns whether it had to.</summary>
+        private bool EnsureOnScreen()
         {
             var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
                 SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-            if (!vs.IntersectsWith(new Rect(Left, Top, Width, Height)))
-            {
-                Left = vs.Left + 40;
-                Top = vs.Top + 40;
-            }
+            if (vs.IntersectsWith(new Rect(Left, Top, Width, Height))) return false;
+            Log.Info($"The overlay's place {Left:0},{Top:0} isn't on any screen; showing it at the top left");
+            Left = vs.Left + 40;
+            Top = vs.Top + 40;
+            return true;
         }
     }
 }

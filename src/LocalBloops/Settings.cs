@@ -19,23 +19,33 @@ namespace LocalBloops
 
     public sealed class Settings
     {
-        /// <summary>Overlay bounds used when no car is known, or for a car with no saved bounds yet.</summary>
+        /// <summary>
+        /// Overlay bounds used when no car is known. The position counts only if <see cref="StartPositionSet"/>;
+        /// the size is always the default for a car with no saved bounds yet.
+        /// </summary>
         public double Left { get; set; } = 40;
         public double Top { get; set; } = 40;
         public double Width { get; set; } = 520;
         public double Height { get; set; } = 240;
 
+        /// <summary>
+        /// The user put the overlay at Left, Top while no car was known. Until then it starts at the bottom
+        /// centre. A separate flag because every older settings file holds the default position, 40,40.
+        /// </summary>
+        public bool StartPositionSet { get; set; }
+
         /// <summary>Overlay bounds per car, keyed by iRacing CarPath.</summary>
         public Dictionary<string, OverlayBounds> CarBounds { get; set; } = new Dictionary<string, OverlayBounds>();
 
-        /// <summary>Saved bounds for this car, or null when the car has none (or no car is known).</summary>
-        public OverlayBounds? GetCarBounds(string? carPath)
+        /// <summary>Saved bounds for this car, or for when no car is known. Null when there are none yet.</summary>
+        public OverlayBounds? GetBounds(string? carPath)
         {
-            if (string.IsNullOrEmpty(carPath) || CarBounds == null) return null;
-            return CarBounds.TryGetValue(carPath, out var b) ? b : null;
+            if (string.IsNullOrEmpty(carPath))
+                return StartPositionSet ? new OverlayBounds { Left = Left, Top = Top, Width = Width, Height = Height } : null;
+            return CarBounds != null && CarBounds.TryGetValue(carPath, out var b) ? b : null;
         }
 
-        /// <summary>Stores bounds for the car, or as the default when no car is known.</summary>
+        /// <summary>Stores bounds for the car, or for when no car is known.</summary>
         public void SetBounds(string? carPath, double left, double top, double width, double height)
         {
             if (string.IsNullOrEmpty(carPath))
@@ -44,6 +54,7 @@ namespace LocalBloops
                 Top = top;
                 Width = width;
                 Height = height;
+                StartPositionSet = true;
                 return;
             }
             CarBounds ??= new Dictionary<string, OverlayBounds>();

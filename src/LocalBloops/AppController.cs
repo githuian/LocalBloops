@@ -517,6 +517,7 @@ namespace LocalBloops
             Settings.Save();
             LapStore.Folder = Settings.EffectiveLapsFolder;
             Log.Info($"Laps folder set to {LapStore.Folder}");
+            LapStore.SaveUnsaved(); // bests the old folder couldn't take
 
             var s = _session;
             if (s != null && s.HasCombo && !_demoMode)
@@ -672,7 +673,7 @@ namespace LocalBloops
                 OnConnectionChanged(false);
                 if (_live.IsConnected) OnConnectionChanged(true);
                 var real = _liveSession;
-                if (real != null)
+                if (real != null && real.HasCombo)
                 {
                     OnSessionInfoChanged(real);
                 }
@@ -684,6 +685,8 @@ namespace LocalBloops
                     _best = _last = null;
                     var r = _reference;
                     if (r != null && r.Kind != ReferenceKind.Garage61 && r.Lap.ComboKey == demoCombo) _reference = null;
+                    // Otherwise a move from here on is saved for the demo car. Queued, so it runs after the demo's own ApplyCar.
+                    Ui(() => _overlay?.ApplyCar(null));
                 }
             }
             _tray?.Refresh();
@@ -698,22 +701,31 @@ namespace LocalBloops
             var best = _best;
             if (!lap.IsValid || s == null || !s.HasCombo || (best != null && best.LapTime <= lap.LapTime)) return;
 
-            _best = lap;
+            string title = "New personal best";
+            string text = $"{LapData.FormatLapTime(lap.LapTime)} saved for {s.Describe()}";
             try
             {
-                LapStore.Save(lap);
+                best = LapStore.SaveBest(lap);
             }
             catch (Exception ex)
             {
-                Debug.WriteLine("Saving PB failed: " + ex.Message);
+                Log.Error("Saving the personal best failed", ex);
+                best = lap;
+                title = "New personal best isn't saved yet";
+                text = $"{LapData.FormatLapTime(lap.LapTime)} for {s.Describe()} couldn't be saved. LocalBloops tries again "
+                    + $"when it closes or when you choose another laps folder. {ex.Message}";
             }
+            _best = best;
 
+            // Not the new lap when the file held a faster one, which couldn't be read when the session started.
+            bool isNew = best == lap;
             var current = _reference;
-            if (current == null || current.Kind == ReferenceKind.PersonalBest)
+            if (current == null || (current.Kind == ReferenceKind.PersonalBest && (isNew || best.LapTime < current.Lap.LapTime)))
             {
-                _reference = new ReferenceLap(lap, ReferenceKind.PersonalBest, PbLabel);
+                _reference = new ReferenceLap(best, ReferenceKind.PersonalBest, PbLabel);
             }
-            Ui(() => _tray?.Notify("New personal best", $"{LapData.FormatLapTime(lap.LapTime)} saved for {s.Describe()}"));
+            if (isNew) Ui(() => _tray?.Notify(title, text));
+            else Log.Info($"Kept the faster personal best on disk, {LapData.FormatLapTime(best.LapTime)}");
         }
 
         private static void Stamp(LapData lap, SessionInfo s) => LapLibrary.Stamp(lap, s);
@@ -995,6 +1007,7 @@ namespace LocalBloops
             _overlay?.Close(); // saves a move that's still pending
             _tray?.Dispose();
             Settings.Save();
+            LapStore.SaveUnsaved();
         }
 
         private void Ui(Action action)

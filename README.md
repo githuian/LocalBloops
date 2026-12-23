@@ -131,6 +131,11 @@ Every valid lap that beats the stored best for the current track/car combo is sa
 The laps folder is `%LocalAppData%\LocalBloops\laps` unless you chose another one. Changing it doesn't move
 laps that are already saved; copy them into the new folder (any subfolder works) to keep using them.
 
+A saved lap is only ever replaced by a faster one. A file that isn't a valid lap (damaged, for example) is kept as
+`{TrackID}_{CarPath}.json.unreadable-<date>` when a new personal best takes its place. If a personal best can't be
+saved, say because the laps folder's drive is unplugged, a notification says why, and LocalBloops tries again when
+it closes or when you choose another laps folder.
+
 When the session's combo changes, that file is loaded as the reference automatically. If you loaded
 an `.ibt` reference for the same combo, it is kept. Laps loaded from `.ibt` files are never written
 over your personal best.
@@ -169,11 +174,19 @@ and a notification says so. An unreadable file is kept as `settings.json.unreada
 settings by hand, quit LocalBloops and delete both `settings.json` and `settings.json.bak`. If a save fails, a
 notification says so.
 
-The overlay's position and size are saved per car (by iRacing `CarPath`) and saved automatically
-half a second after you stop moving or resizing it. Moves Windows makes, for example
-when a monitor turns off, aren't saved, and the overlay goes back to the car's saved position. When you switch cars, the overlay jumps to that car's saved
-bounds, and a tray notification says the saved position was loaded for that car. A car you haven't placed yet keeps the overlay where it is, and a notification says that car has no saved position yet. To save the position for that car, unlock the overlay, move it if you like, and lock it again.
-Until a car is loaded, the overlay sits at the bottom centre of the primary screen.
+The overlay's position and size are saved per car (by iRacing `CarPath`). While it's unlocked, any move or resize
+is saved automatically: half a second after you stop dragging, or two seconds after a move by a keyboard shortcut
+or another program. Locking saves it too. Moves Windows makes when the screens change, for example when a monitor
+turns off, aren't saved, and the overlay goes back to its saved position. While the saved position is on a screen
+that's off, the overlay sits at the top left instead, and only moving it there replaces the saved position.
+
+When you switch cars, the overlay jumps to that car's saved bounds, and a tray notification says the saved position
+was loaded for that car. A car you haven't placed yet keeps the overlay where it is, and a notification says that
+car has no saved position yet. To save the position for that car, unlock the overlay, move it if you like, and lock
+it again.
+
+Until a car is loaded, the overlay sits where you last put it with no car loaded, or at the bottom centre of the
+primary screen if you never have.
 
 ## Layout
 

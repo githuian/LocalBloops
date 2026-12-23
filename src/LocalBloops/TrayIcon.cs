@@ -150,7 +150,7 @@ namespace LocalBloops
             if (hasCombo)
             {
                 _track.Text = "Track: " + MenuText(Truncate(session!.TrackFullName, 70));
-                var b = _controller.Settings.GetCarBounds(session.CarPath);
+                var b = _controller.Settings.GetBounds(session.CarPath);
                 string position = b != null
                     ? $"overlay at {b.Left:0},{b.Top:0}, {b.Width:0}×{b.Height:0}"
                     : "no saved overlay position";
