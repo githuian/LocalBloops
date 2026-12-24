@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Telementor.Tests
 {
-    public sealed class ReferenceLineTests
+    public sealed class LineRadarTests
     {
         private const double TrackLength = 3600; // the demo track's
 

@@ -4,19 +4,18 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
-using Telementor.Laps;
 
 namespace Telementor.Overlay
 {
     /// <summary>
-    /// Shows the reference's line ahead from above, and how far left or right of it the car is, in a small
-    /// window of its own. While the overlay is unlocked it can be dragged, and resized by its bottom right
-    /// corner; the place is the same for every car. Until then it sits to the right of the throttle sign.
+    /// Shows how far left or right of the reference line the car is, in a small window of its own. While the
+    /// overlay is unlocked it can be dragged, and resized by its bottom right corner; the place is the same for
+    /// every car. Until then it sits below the throttle sign, in the middle of the sim's window.
     /// </summary>
-    public sealed class ReferenceLineWindow : CompanionWindow
+    public sealed class LineRadarWindow : CompanionWindow
     {
-        private const double DefaultWidth = 190, DefaultHeight = 230, MinSide = 90;
-        private const double RightOfMiddle = 256, AboveMiddle = 70; // clear of the throttle sign, level with its top
+        private const double DefaultWidth = 150, DefaultHeight = 135, MinSide = 90;
+        private const double BelowMiddle = 76; // clear of the throttle sign, which reaches 70 below it
         private const double Grip = 18;
 
         private readonly View _view;
@@ -25,8 +24,8 @@ namespace Telementor.Overlay
         private NativeMethods.POINT _resizeCursor;
         private NativeMethods.RECT _resizeFrom;
 
-        public ReferenceLineWindow(AppController controller, OverlayWindow overlay)
-            : base(controller, overlay, "Telementor reference line")
+        public LineRadarWindow(AppController controller, OverlayWindow overlay)
+            : base(controller, overlay, "Telementor line radar")
         {
             Width = DefaultWidth;
             Height = DefaultHeight;
@@ -64,7 +63,7 @@ namespace Telementor.Overlay
         protected override void Place()
         {
             if (_moving || _resizing) return;
-            var saved = Controller.Settings.ReferenceLineBounds;
+            var saved = Controller.Settings.LineRadarBounds;
             if (saved != null && IsOnAScreen(saved))
             {
                 MoveTo((int)saved.Left, (int)saved.Top, (int)saved.Width, (int)saved.Height);
@@ -73,8 +72,7 @@ namespace Telementor.Overlay
             double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
             var sim = SimArea();
             int width = (int)Math.Round(DefaultWidth * dpi), height = (int)Math.Round(DefaultHeight * dpi);
-            MoveTo((int)Math.Round((sim.Left + sim.Right) / 2.0 + RightOfMiddle * dpi),
-                (int)Math.Round((sim.Top + sim.Bottom) / 2.0 - AboveMiddle * dpi), width, height);
+            MoveTo((sim.Left + sim.Right - width) / 2, (int)Math.Round((sim.Top + sim.Bottom) / 2.0 + BelowMiddle * dpi), width, height);
         }
 
         /// <summary>Its middle is, so there's something to grab. False while that monitor is off.</summary>
@@ -91,9 +89,9 @@ namespace Telementor.Overlay
         {
             if (!NativeMethods.GetWindowRect(Handle, out var r)) return;
             var s = Controller.Settings;
-            s.ReferenceLineBounds = new OverlayBounds { Left = r.Left, Top = r.Top, Width = r.Right - r.Left, Height = r.Bottom - r.Top };
+            s.LineRadarBounds = new OverlayBounds { Left = r.Left, Top = r.Top, Width = r.Right - r.Left, Height = r.Bottom - r.Top };
             s.Save();
-            Log.Info($"Saved the reference line's place: {r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top} pixels");
+            Log.Info($"Saved the line radar's place: {r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top} pixels");
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -147,16 +145,14 @@ namespace Telementor.Overlay
         }
 
         /// <summary>
-        /// The reference's line from above, true to scale, with its direction of travel up: green where it's on
-        /// the throttle, red where it brakes, grey where it coasts. The bottom edge is
-        /// where the car is now. The car isn't drawn; how far off the line it is, is written below.
+        /// The track from above, with the direction of travel up: the car (white) in the middle, and the
+        /// reference (blue) with the line it drove, as far to the side as it really is.
         /// </summary>
         private sealed class View : FrameworkElement
         {
-            private const double SecondsAhead = 2, MinAhead = 40, MaxAhead = 90; // m; zooms out with speed
-            private const double Step = 2;           // m between points; about what a lap has
-            private const double PedalOn = 0.05;
-            private const double Slow = 10;          // m/s
+            private const double Range = 6;                      // m from the middle to either side
+            private const double CarLength = 4.6, CarWidth = 1.9; // m
+            private const double Slow = 10;                      // m/s
 
             private static readonly Typeface Ui = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
             private static readonly Typeface UiBold = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
@@ -165,9 +161,10 @@ namespace Telementor.Overlay
             private static readonly Brush Dim = Fill(0xC0, 0xF2, 0xF2, 0xF2);
             private static readonly Brush OnLine = Fill(0xFF, 0x2E, 0xCC, 0x55);
             private static readonly Brush Orange = Fill(0xFF, 0xFF, 0xA0, 0x20);
-            private static readonly Pen OnThrottle = Line(Fill(0xFF, 0x2E, 0xE0, 0x5A), 4);
-            private static readonly Pen OnBrake = Line(Fill(0xFF, 0xFF, 0x45, 0x45), 4);
-            private static readonly Pen Coasting = Line(Fill(0xFF, 0xB8, 0xBC, 0xC4), 4);
+            private static readonly Brush Ghost = Fill(0x50, 0x5A, 0xB4, 0xFF);
+            private static readonly Pen Grid = Line(Fill(0x28, 0xFF, 0xFF, 0xFF), 1);
+            private static readonly Pen RefLine = Line(Fill(0xC0, 0x5A, 0xB4, 0xFF), 2.5);
+            private static readonly Pen GhostEdge = Line(Fill(0xFF, 0x5A, 0xB4, 0xFF), 1.5);
             private static readonly Pen UnlockedEdge = Line(Orange, 2);
 
             private readonly AppController _controller;
@@ -201,13 +198,14 @@ namespace Telementor.Overlay
                 if (!driving) note = "";
                 else if (st.Reference == null) note = "no reference";
                 else if (st.Reference.Line == null) note = "this reference has no position data";
+                else if (st.LinePosition is not { Settled: true }) note = "finding your position…";
                 // Out of the way when there's nothing to show; a reason why is only for when there's time to read it.
                 bool quiet = !driving || ((st.Reference?.Line == null) && st.Frame.Speed > Slow);
                 if (quiet && !unlocked) return;
 
                 dc.DrawRoundedRectangle(Panel, null, r, 6, 6);
-                if (note == null) DrawLine(dc, r, st);
-                else DrawNote(dc, r, note.Length > 0 ? note : "reference line");
+                if (note == null) DrawRadar(dc, r, st);
+                else DrawNote(dc, r, note.Length > 0 ? note : "line radar");
                 if (unlocked)
                 {
                     dc.DrawRoundedRectangle(null, UnlockedEdge, new Rect(1, 1, r.Width - 2, r.Height - 2), 6, 6);
@@ -219,66 +217,51 @@ namespace Telementor.Overlay
                 }
             }
 
-            private void DrawLine(DrawingContext dc, Rect r, RenderState st)
+            private void DrawRadar(DrawingContext dc, Rect r, RenderState st)
             {
-                var reference = st.Reference!;
-                var line = reference.Line!;
-                double labelH = Math.Clamp(r.Height * 0.12, 18, 36);
+                var line = st.Reference!.Line!;
+                var position = st.LinePosition!;
+                double labelH = Math.Clamp(r.Height * 0.16, 18, 36);
                 var view = new Rect(r.Left, r.Top, r.Width, r.Height - labelH);
-                double cx = view.Left + view.Width / 2, cy = view.Bottom;
-                double ahead = Math.Clamp(st.Frame.Speed * SecondsAhead, MinAhead, MaxAhead);
-                double scale = (cy - view.Top) / ahead;
+                double scale = view.Width / 2 / Range, cx = view.Left + view.Width / 2, cy = view.Top + view.Height * 0.6;
                 dc.PushClip(new RectangleGeometry(view));
+                for (int m = -4; m <= 4; m += 2)
+                    dc.DrawLine(Grid, new Point(cx + m * scale, view.Top), new Point(cx + m * scale, view.Bottom));
 
-                // Straight up is where the reference was heading here. One stroke for as long as the colour stays the same.
+                // The reference's line, seen from its own position at this point of the lap.
                 double pct = st.Frame.LapDistPct;
                 var here = line.At(pct);
-                Pen? pen = null;
                 _points.Clear();
-                // Points at fixed places on the track, so the colours don't jitter as the car moves.
-                double start = -Step - pct * st.TrackLengthMeters % Step;
-                for (double d = start; d <= ahead + Step; d += Step)
+                for (double d = -(view.Bottom - cy) / scale - 2; d <= (cy - view.Top) / scale + 2; d += 1)
                 {
-                    double at = pct + d / st.TrackLengthMeters;
-                    var p = line.At(at);
+                    var p = line.At(pct + d / st.TrackLengthMeters);
                     double dx = p.X - here.X, dy = p.Y - here.Y;
                     double right = dx * here.DirY - dy * here.DirX, forward = dx * here.DirX + dy * here.DirY;
-                    _points.Add(new Point(cx + right * scale, cy - forward * scale));
-                    var next = LapData.Sample(reference.Lap.Brake, at) > PedalOn ? OnBrake
-                        : LapData.Sample(reference.Throttle, at) > PedalOn ? OnThrottle : Coasting;
-                    if (next == pen) continue;
-                    if (pen != null) DrawStroke(dc, pen);
-                    pen = next;
+                    _points.Add(new Point(cx + (right - position.Right) * scale, cy - forward * scale));
                 }
-                if (pen != null) DrawStroke(dc, pen);
+                var path = new StreamGeometry();
+                using (var ctx = path.Open())
+                {
+                    ctx.BeginFigure(_points[0], false, false);
+                    ctx.PolyLineTo(_points, true, false);
+                }
+                path.Freeze();
+                dc.DrawGeometry(null, RefLine, path);
 
+                double carW = CarWidth * scale, carL = CarLength * scale;
+                double edge = view.Width / 2 - carW / 2; // further away, it stays at the edge
+                double ghostX = cx + Math.Clamp(-position.Right * scale, -edge, edge);
+                dc.DrawRoundedRectangle(Ghost, GhostEdge, new Rect(ghostX - carW / 2, cy - carL / 2, carW, carL), 3, 3);
+                dc.PushTransform(new RotateTransform(-position.Heading * 180 / Math.PI, cx, cy));
+                dc.DrawRoundedRectangle(White, null, new Rect(cx - carW / 2, cy - carL / 2, carW, carL), 3, 3);
+                dc.Pop();
                 dc.Pop();
 
-                if (st.LinePosition is not { Settled: true } position) return; // takes a while to work out
                 double off = Math.Round(Math.Abs(position.Right), 1);
                 string text = off < 0.3 ? "on the line"
                     : off.ToString("0.0", CultureInfo.InvariantCulture) + (position.Right > 0 ? " m right" : " m left");
                 var label = Text(text, labelH * 0.7, off < 0.3 ? OnLine : White, UiBold);
                 dc.DrawText(label, new Point(r.Left + (r.Width - label.Width) / 2, r.Bottom - labelH + (labelH - label.Height) / 2 - 1));
-            }
-
-            /// <summary>Draws the points so far, and keeps the last one as the start of the next stroke.</summary>
-            private void DrawStroke(DrawingContext dc, Pen pen)
-            {
-                var last = _points[^1];
-                if (_points.Count > 1)
-                {
-                    var path = new StreamGeometry();
-                    using (var ctx = path.Open())
-                    {
-                        ctx.BeginFigure(_points[0], false, false);
-                        ctx.PolyLineTo(_points, true, true);
-                    }
-                    path.Freeze();
-                    dc.DrawGeometry(null, pen, path);
-                }
-                _points.Clear();
-                _points.Add(last);
             }
 
             private void DrawNote(DrawingContext dc, Rect r, string note)

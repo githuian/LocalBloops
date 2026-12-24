@@ -36,7 +36,7 @@ namespace Telementor
         private readonly WF.ToolStripMenuItem _lapsFolder;
         private readonly WF.ToolStripMenuItem _demo;
         private readonly WF.ToolStripMenuItem _fill;
-        private readonly WF.ToolStripMenuItem _referenceLine;
+        private readonly WF.ToolStripMenuItem _lineRadar;
         private readonly WF.ToolStripMenuItem _throttleCue;
         private readonly WF.ToolStripMenuItem _throttleCueLevel;
         private readonly WF.ToolStripMenuItem _installUpdate;
@@ -70,8 +70,8 @@ namespace Telementor
             _outsideSession = new WF.ToolStripMenuItem("Show when not in a session", null, (_, _) => { _controller.SetShowOutsideSession(!_controller.Settings.ShowOutsideSession); Refresh(); });
 
             _fill = new WF.ToolStripMenuItem("Shade under reference traces", null, (_, _) => { _controller.SetFillReferenceTraces(!_controller.Settings.FillReferenceTraces); Refresh(); });
-            _referenceLine = new WF.ToolStripMenuItem("Reference line (the line ahead, from above), experimental", null,
-                (_, _) => { _controller.SetShowReferenceLine(!_controller.Settings.ShowReferenceLine); Refresh(); });
+            _lineRadar = new WF.ToolStripMenuItem("Line radar (left/right of the reference), experimental", null,
+                (_, _) => { _controller.SetShowLineRadar(!_controller.Settings.ShowLineRadar); Refresh(); });
             _throttleCue = new WF.ToolStripMenuItem("Throttle sign (when the reference gets on it)", null,
                 (_, _) => { _controller.SetShowThrottleCue(!_controller.Settings.ShowThrottleCue); Refresh(); });
             _throttleCueLevel = new WF.ToolStripMenuItem();
@@ -133,7 +133,7 @@ namespace Telementor
             menu.Items.Add(_outsideSession);
             menu.Items.Add(_throttleCue);
             menu.Items.Add(_throttleCueLevel);
-            menu.Items.Add(_referenceLine);
+            menu.Items.Add(_lineRadar);
             menu.Items.Add(_speedChart);
             menu.Items.Add(_fill);
             menu.Items.Add(_mph);
@@ -173,7 +173,7 @@ namespace Telementor
             bool hasCombo = session != null && session.HasCombo;
             _demo.Checked = _controller.DemoMode;
             _fill.Checked = _controller.Settings.FillReferenceTraces;
-            _referenceLine.Checked = _controller.Settings.ShowReferenceLine;
+            _lineRadar.Checked = _controller.Settings.ShowLineRadar;
             _throttleCue.Checked = _throttleCueLevel.Enabled = _controller.Settings.ShowThrottleCue;
             int level = _controller.Settings.ThrottleCuePercent;
             _throttleCueLevel.Text = $"Throttle sign appears at {level}% throttle";

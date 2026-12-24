@@ -17,13 +17,13 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $data = Join-Path $env:LOCALAPPDATA 'Telementor'
 New-Item -ItemType Directory -Force $data | Out-Null
 # The overlay starts bottom centre, which on this small screen can reach the sign.
-'{ "ShowReferenceLine": true, "CarBounds": { "telementor_demo": { "Left": 40, "Top": 40, "Width": 520, "Height": 240 } } }' |
+'{ "ShowLineRadar": true, "CarBounds": { "telementor_demo": { "Left": 40, "Top": 40, "Width": 520, "Height": 240 } } }' |
     Set-Content (Join-Path $data 'settings.json')
 $log = Join-Path $data 'log.txt'
 if (Test-Path $log) { Remove-Item $log }
 
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$strip = [System.Drawing.Rectangle]::new([int]($screen.Width / 2 - 250), [int]($screen.Height / 2 - 74), 500, 148) # the reference line starts just right of it
+$strip = [System.Drawing.Rectangle]::new([int]($screen.Width / 2 - 250), [int]($screen.Height / 2 - 74), 500, 148) # the line radar starts right below
 Write-Host "Screen $($screen.Width)x$($screen.Height), watching $strip"
 
 function Get-Picture([System.Drawing.Rectangle]$area) {
@@ -91,18 +91,18 @@ try {
                 foreach ($key in 0x4C, 0x10, 0x11) { [Demo.Keys]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
                 $unlocked = $true
                 Start-Sleep -Milliseconds 800
-                # Drag the reference line from its default place to below the sign, and check that the new one is kept.
-                $x = [int]($screen.Width / 2 + 256 + 40); $y = [int]($screen.Height / 2)
+                # Drag the line radar from its default place to the right, and check that the new one is kept.
+                $x = [int]($screen.Width / 2); $y = [int]($screen.Height / 2 + 76 + 40)
                 [Demo.Keys]::SetCursorPos($x, $y) | Out-Null
                 Start-Sleep -Milliseconds 100
                 [Demo.Keys]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
                 foreach ($step in 1..10) {
-                    [Demo.Keys]::SetCursorPos($x - 30 * $step, $y + 16 * $step) | Out-Null
+                    [Demo.Keys]::SetCursorPos($x + 30 * $step, $y + 5 * $step) | Out-Null
                     Start-Sleep -Milliseconds 30
                 }
                 [Demo.Keys]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
                 Start-Sleep -Milliseconds 1500
-                (Get-Picture $screen).Save((Join-Path $Out 'line-dragged.png'))
+                (Get-Picture $screen).Save((Join-Path $Out 'radar-dragged.png'))
             }
         }
         $bmp.Dispose()
@@ -116,5 +116,5 @@ finally {
     $signs | Format-Table | Out-String | Write-Host
 }
 if (Select-String -Path $log -SimpleMatch '[ERROR]') { throw 'Telementor logged an error' }
-if (-not (Select-String -Path $log -SimpleMatch "Saved the reference line's place")) { throw 'Dragging the reference line was not saved' }
+if (-not (Select-String -Path $log -SimpleMatch "Saved the line radar's place")) { throw 'Dragging the line radar was not saved' }
 if ($signs.Count -lt 6) { throw "Saw only $($signs.Count) signs" }
