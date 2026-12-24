@@ -71,7 +71,7 @@ namespace Telementor
         /// <summary>Shade the area under the reference traces instead of drawing just a line.</summary>
         public bool FillReferenceTraces { get; set; } = true;
 
-        /// <summary>Show a small green bar where the reference lap gets on the throttle.</summary>
+        /// <summary>Flash a THROTTLE sign mid-screen where the reference lap gets on the throttle.</summary>
         public bool ShowThrottleCue { get; set; } = true;
 
         /// <summary>How far the reference's throttle has to go for that, in percent (10 to 95).</summary>

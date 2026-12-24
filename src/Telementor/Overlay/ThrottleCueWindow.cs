@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -8,14 +9,13 @@ using Telementor.Laps;
 namespace Telementor.Overlay
 {
     /// <summary>
-    /// A green bar low in the middle of the sim's window (or of the primary screen without one), shown as
+    /// A big THROTTLE sign in the middle of the sim's window (or of the primary screen without one), shown as
     /// the car passes a point where the reference lap gets on the throttle. A separate click-through window,
     /// because the overlay itself can be anywhere; empty and invisible the rest of the time.
     /// </summary>
     public sealed class ThrottleCueWindow : Window
     {
         private const double MinSpeed = 5; // m/s
-        private const double Down = 2 / 3.0; // of the sim's window: below the corner exit you're looking at
         private const string SimWindowClass = "SimWinClass";
 
         private readonly AppController _controller;
@@ -39,8 +39,8 @@ namespace Telementor.Overlay
             IsHitTestVisible = false;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Width = 360;
-            Height = 60;
+            Width = 460;
+            Height = 140;
             Content = new Sign(controller);
 
             // The sim's window can move, change size or come and go.
@@ -102,14 +102,14 @@ namespace Telementor.Overlay
             if (_hwnd == IntPtr.Zero || !IsVisible || !NativeMethods.GetWindowRect(_hwnd, out var own)) return;
 
             var screen = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? default;
-            double x = screen.Left + screen.Width / 2.0, y = screen.Top + screen.Height * Down;
+            double x = screen.Left + screen.Width / 2.0, y = screen.Top + screen.Height / 2.0;
             IntPtr sim = NativeMethods.FindWindowW(SimWindowClass, null);
             if (sim != IntPtr.Zero && NativeMethods.GetWindowRect(sim, out var r)
                 && r.Left > -30000 // where Windows keeps minimized windows
                 && r.Right - r.Left > 300 && r.Bottom - r.Top > 200)
             {
                 x = (r.Left + r.Right) / 2.0;
-                y = r.Top + (r.Bottom - r.Top) * Down;
+                y = (r.Top + r.Bottom) / 2.0;
             }
 
             int left = (int)Math.Round(x - (own.Right - own.Left) / 2.0), top = (int)Math.Round(y - (own.Bottom - own.Top) / 2.0);
@@ -120,8 +120,9 @@ namespace Telementor.Overlay
 
         private sealed class Sign : FrameworkElement
         {
-            private const double BarWidth = 320, BarHeight = 20;
-            private static readonly Brush Fill = new SolidColorBrush(Color.FromArgb(0x99, 0x2E, 0xD6, 0x5A)); // 60%
+            private static readonly Typeface Face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+            private static readonly Brush Fill = new SolidColorBrush(Color.FromArgb(0xE6, 0x12, 0xA8, 0x3C));
+            private static readonly Pen Edge = new Pen(Brushes.White, 5);
 
             private readonly AppController _controller;
             private readonly ThrottleCue _cue = new ThrottleCue();
@@ -130,7 +131,11 @@ namespace Telementor.Overlay
             private double[] _points = Array.Empty<double>();
             private double _strength;
 
-            static Sign() => Fill.Freeze();
+            static Sign()
+            {
+                Fill.Freeze();
+                Edge.Freeze();
+            }
 
             public Sign(AppController controller)
             {
@@ -183,9 +188,12 @@ namespace Telementor.Overlay
             protected override void OnRender(DrawingContext dc)
             {
                 if (_strength <= 0) return;
-                var r = new Rect((ActualWidth - BarWidth) / 2, (ActualHeight - BarHeight) / 2, BarWidth, BarHeight);
+                var r = new Rect(4, 4, Math.Max(1, ActualWidth - 8), Math.Max(1, ActualHeight - 8));
+                var text = new FormattedText("THROTTLE", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 76,
+                    Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
                 dc.PushOpacity(_strength);
-                dc.DrawRoundedRectangle(Fill, null, r, BarHeight / 2, BarHeight / 2);
+                dc.DrawRoundedRectangle(Fill, Edge, r, 22, 22);
+                dc.DrawText(text, new Point(r.Left + (r.Width - text.Width) / 2, r.Top + (r.Height - text.Height) / 2));
                 dc.Pop();
             }
         }

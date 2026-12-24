@@ -14,14 +14,14 @@ Add-Type -Namespace Demo -Name Keys -MemberDefinition '[DllImport("user32.dll")]
 New-Item -ItemType Directory -Force $Out | Out-Null
 $data = Join-Path $env:LOCALAPPDATA 'Telementor'
 New-Item -ItemType Directory -Force $data | Out-Null
-# The overlay starts bottom centre, which on this small screen is where the sign goes.
+# The overlay starts bottom centre, which on this small screen can reach the sign.
 '{ "CarBounds": { "telementor_demo": { "Left": 40, "Top": 40, "Width": 520, "Height": 240 } } }' |
     Set-Content (Join-Path $data 'settings.json')
 $log = Join-Path $data 'log.txt'
 if (Test-Path $log) { Remove-Item $log }
 
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$strip = [System.Drawing.Rectangle]::new([int]($screen.Width / 2 - 200), [int]($screen.Height * 2 / 3 - 40), 400, 80)
+$strip = [System.Drawing.Rectangle]::new([int]($screen.Width / 2 - 250), [int]($screen.Height / 2 - 90), 500, 180)
 Write-Host "Screen $($screen.Width)x$($screen.Height), watching $strip"
 
 function Get-Picture([System.Drawing.Rectangle]$area) {
@@ -69,7 +69,7 @@ try {
             if ($null -eq $lit) { $lit = @{ Start = $now; Frames = 0; Full = $false } }
             $n = $signs.Count + 1
             $age = $now - $lit.Start
-            $middle = $bmp.GetPixel(200, 40)
+            $middle = $bmp.GetPixel(40, 90)
             $bmp.Save((Join-Path $Out ('sign{0}-{1:000}-{2:0000}ms.png' -f $n, $lit.Frames, ($age * 1000))))
             Write-Host ('sign {0} +{1:0.000}s middle {2},{3},{4}' -f $n, $age, $middle.R, $middle.G, $middle.B)
             $lit.Frames++
