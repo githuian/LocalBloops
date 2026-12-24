@@ -30,12 +30,16 @@ namespace Telementor
             Label = label;
             AutoPicked = autoPicked;
             Throttle = BlipFilter.WithoutBlips(lap);
+            Line = RacingLine.From(lap);
         }
 
         public LapData Lap { get; }
 
         /// <summary>The lap's throttle as drawn: without downshift blips.</summary>
         public float[] Throttle { get; }
+
+        /// <summary>The path it took; null when the lap has no positions.</summary>
+        public RacingLine? Line { get; }
 
         public ReferenceKind Kind { get; }
         public string Label { get; }
@@ -52,7 +56,8 @@ namespace Telementor
     /// <summary>Everything the overlay needs for one frame, captured in one go.</summary>
     public readonly struct RenderState
     {
-        public RenderState(bool connected, bool hasFrame, TelemetryFrame frame, LiveLap? live, ReferenceLap? reference, double trackLength)
+        public RenderState(bool connected, bool hasFrame, TelemetryFrame frame, LiveLap? live, ReferenceLap? reference, double trackLength,
+            LinePosition? linePosition)
         {
             Connected = connected;
             HasFrame = hasFrame;
@@ -60,6 +65,7 @@ namespace Telementor
             Live = live;
             Reference = reference;
             TrackLengthMeters = trackLength;
+            LinePosition = linePosition;
         }
 
         public bool Connected { get; }
@@ -68,6 +74,8 @@ namespace Telementor
         public LiveLap? Live { get; }
         public ReferenceLap? Reference { get; }
         public double TrackLengthMeters { get; }
+        /// <summary>Null when unknown, and while the radar is turned off.</summary>
+        public LinePosition? LinePosition { get; }
     }
 
     /// <summary>
@@ -82,6 +90,7 @@ namespace Telementor
         private readonly LiveTelemetry _live = new LiveTelemetry();
         private readonly DemoTelemetry _demo = new DemoTelemetry();
         private readonly LapRecorder _recorder = new LapRecorder(trackLive: true);
+        private readonly LineTracker _line = new LineTracker(); // guarded by _recorderLock, apart from Current
         private readonly object _frameLock = new object();
         /// <summary>The recorder isn't thread-safe, and live and demo events come from different threads.</summary>
         private readonly object _recorderLock = new object();
@@ -387,7 +396,7 @@ namespace Telementor
             if (len <= 0 && hasFrame && frame.LapDistPct > 0.05f) len = frame.LapDist / frame.LapDistPct;
             if (len <= 0) len = 4000;
 
-            return new RenderState(_connected, hasFrame, frame, live, reference, len);
+            return new RenderState(_connected, hasFrame, frame, live, reference, len, _line.Current);
         }
 
         // ---- telemetry thread ----
@@ -399,7 +408,11 @@ namespace Telementor
             if (connected) _picksPending = true; // another session, perhaps with other tires or setup rules
             if (!connected)
             {
-                lock (_recorderLock) _recorder.Reset();
+                lock (_recorderLock)
+                {
+                    _recorder.Reset();
+                    _line.Reset();
+                }
                 lock (_frameLock) _frames.Clear();
             }
             Ui(() =>
@@ -798,7 +811,11 @@ namespace Telementor
         {
             double now = Now;
             // Recorder first, so the lap in progress always covers the newest frame the overlay can see.
-            lock (_recorderLock) _recorder.Add(f);
+            lock (_recorderLock)
+            {
+                _recorder.Add(f);
+                _line.Add(f, Settings.ShowLineRadar ? _reference?.Line : null);
+            }
             lock (_frameLock) _frames.Add(f, now);
             FollowTires(f, now);
         }
@@ -1098,6 +1115,12 @@ namespace Telementor
             Settings.Save();
             _overlay?.ApplyPinnableStyle();
             _throttleCue?.ApplyPinnableStyle();
+        }
+
+        public void SetShowLineRadar(bool show)
+        {
+            Settings.ShowLineRadar = show;
+            Settings.Save();
         }
 
         public void SetFillReferenceTraces(bool fill)

@@ -30,6 +30,10 @@ namespace Telementor.Telemetry
         public int TrackSurface;
         public bool IsOnTrack;
         public int? TireCompound;  // index into the session's DriverTires; null when unknown
+        public float? Yaw;         // rad, counterclockwise
+        public float? VelocityX;   // m/s, forwards
+        public float? VelocityY;   // m/s, to the left
+        public double? Lat, Lon;   // degrees; iRacing only has these in .ibt files, not live
     }
 
     public readonly struct VarAccessor
@@ -73,7 +77,8 @@ namespace Telementor.Telemetry
     public sealed class VarLayout
     {
         public VarAccessor SessionTime, Lap, LapDistPct, LapDist, Speed, Throttle, ThrottleRaw, Brake, Gear,
-            SteeringWheelAngle, OnPitRoad, PlayerTrackSurface, IsOnTrack, PlayerTireCompound;
+            SteeringWheelAngle, OnPitRoad, PlayerTrackSurface, IsOnTrack, PlayerTireCompound,
+            Yaw, VelocityX, VelocityY, Lat, Lon;
 
         public static VarLayout Build(IEnumerable<IrsdkVarHeader> headers)
         {
@@ -99,6 +104,11 @@ namespace Telementor.Telemetry
                 PlayerTrackSurface = Get("PlayerTrackSurface"),
                 IsOnTrack = Get("IsOnTrack"),
                 PlayerTireCompound = Get("PlayerTireCompound"),
+                Yaw = Get("Yaw"),
+                VelocityX = Get("VelocityX"),
+                VelocityY = Get("VelocityY"),
+                Lat = Get("Lat"),
+                Lon = Get("Lon"),
             };
         }
 
@@ -123,6 +133,11 @@ namespace Telementor.Telemetry
                 TrackSurface = (int)PlayerTrackSurface.Read(rec, TrackSurfaceDefault),
                 IsOnTrack = IsOnTrack.Read(rec, 1) != 0,
                 TireCompound = compound >= 0 ? compound : null,
+                Yaw = Yaw.Exists ? (float)Yaw.Read(rec, 0) : null,
+                VelocityX = VelocityX.Exists ? (float)VelocityX.Read(rec, 0) : null,
+                VelocityY = VelocityY.Exists ? (float)VelocityY.Read(rec, 0) : null,
+                Lat = Lat.Exists ? Lat.Read(rec, 0) : null,
+                Lon = Lon.Exists ? Lon.Read(rec, 0) : null,
             };
         }
 

@@ -178,6 +178,7 @@ namespace Telementor.Telemetry
                         IsOnTrack = true,
                         TireCompound = 0,
                     };
+                    Place(ref f, s, lap);
                     FrameReceived?.Invoke(f);
                 }
             }
@@ -189,6 +190,80 @@ namespace Telementor.Telemetry
             {
                 ConnectionChanged?.Invoke(false);
             }
+        }
+
+        // ---- where the car is, for the line radar ----
+
+        private const double Lat0 = 42, Lon0 = -2;
+        private static readonly (double X, double Y)[] Centre = BuildCentre(); // every metre
+
+        /// <summary>A made-up closed track of the right length. Its bends aren't the corners of the speed profile.</summary>
+        private static (double, double)[] BuildCentre()
+        {
+            const int Fine = 72000;
+            static (double X, double Y) Shape(double a)
+            {
+                double r = 1 + 0.25 * Math.Cos(2 * a) + 0.18 * Math.Cos(3 * a + 0.5);
+                return (r * Math.Cos(a), r * Math.Sin(a));
+            }
+
+            var along = new double[Fine + 1];
+            for (int i = 1; i <= Fine; i++)
+            {
+                var p = Shape(2 * Math.PI * (i - 1) / Fine);
+                var q = Shape(2 * Math.PI * i / Fine);
+                along[i] = along[i - 1] + Math.Sqrt((q.X - p.X) * (q.X - p.X) + (q.Y - p.Y) * (q.Y - p.Y));
+            }
+
+            double scale = TrackLength / along[Fine];
+            var centre = new (double, double)[(int)TrackLength];
+            for (int m = 0, i = 0; m < centre.Length; m++)
+            {
+                while (along[i + 1] * scale < m) i++;
+                var p = Shape(2 * Math.PI * i / Fine);
+                centre[m] = (p.X * scale, p.Y * scale);
+            }
+            return centre;
+        }
+
+        /// <summary>Metres the car drives to the right of the middle of the track; different on every lap.</summary>
+        internal static double RightOfCentre(double s, int lap)
+        {
+            double driven = lap * TrackLength + s;
+            return 2.2 * Math.Sin(2 * Math.PI * driven / 1130) + 1.3 * Math.Sin(2 * Math.PI * driven / 470 + 1);
+        }
+
+        private static (double X, double Y) PositionAt(double s, int lap)
+        {
+            static (double X, double Y) Middle(double at)
+            {
+                int n = Centre.Length;
+                at = ((at % n) + n) % n;
+                int i = (int)at % n;
+                double f = at - (int)at;
+                var (p, q) = (Centre[i], Centre[(i + 1) % n]);
+                return (p.X + (q.X - p.X) * f, p.Y + (q.Y - p.Y) * f);
+            }
+
+            var here = Middle(s);
+            var (a, b) = (Middle(s - 5), Middle(s + 5));
+            double dx = b.X - a.X, dy = b.Y - a.Y, length = Math.Sqrt(dx * dx + dy * dy), right = RightOfCentre(s, lap);
+            return (here.X + dy / length * right, here.Y - dx / length * right);
+        }
+
+        /// <summary>Fills in the position, velocity and heading for a car at s metres into the lap.</summary>
+        internal static void Place(ref TelemetryFrame f, double s, int lap)
+        {
+            var here = PositionAt(s, lap);
+            var (a, b) = (PositionAt(s - 2, lap), PositionAt(s + 2, lap));
+            double dx = (b.X - a.X) / 4 * f.Speed, dy = (b.Y - a.Y) / 4 * f.Speed; // per metre of track, times the speed
+            f.VelocityX = (float)Math.Sqrt(dx * dx + dy * dy);
+            f.VelocityY = 0;
+            f.Yaw = (float)Math.IEEERemainder(Math.Atan2(dy, dx) - 1.2, 2 * Math.PI); // iRacing's map is turned from north too
+
+            var (perLat, perLon) = Laps.FlatMap.MetresPerDegree(Lat0);
+            f.Lat = Lat0 + here.Y / perLat;
+            f.Lon = Lon0 + here.X / perLon;
         }
 
         /// <summary>Usable acceleration at speed v, falling off towards top speed.</summary>

@@ -76,6 +76,10 @@ namespace Telementor
 
         /// <summary>How far the reference's throttle has to go for that, in percent (10 to 95).</summary>
         public int ThrottleCuePercent { get; set; } = 50;
+
+        /// <summary>Show how far left or right of the reference line the car is.</summary>
+        public bool ShowLineRadar { get; set; }
+
         public double MetersBehind { get; set; } = 150;
         public double MetersAhead { get; set; } = 500;
         public bool OverlayHidden { get; set; }

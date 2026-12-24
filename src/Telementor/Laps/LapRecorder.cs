@@ -118,6 +118,7 @@ namespace Telementor.Laps
         {
             public double Pct, T;
             public float Speed, Throttle, Brake, Gear, Steer;
+            public double Lat, Lon; // NaN when unknown
 
             public static Sample Lerp(in Sample a, in Sample b, double f) => new Sample
             {
@@ -128,6 +129,8 @@ namespace Telementor.Laps
                 Brake = (float)(a.Brake + (b.Brake - a.Brake) * f),
                 Gear = f < 0.5 ? a.Gear : b.Gear,
                 Steer = (float)(a.Steer + (b.Steer - a.Steer) * f),
+                Lat = a.Lat + (b.Lat - a.Lat) * f,
+                Lon = a.Lon + (b.Lon - a.Lon) * f,
             };
         }
 
@@ -262,6 +265,8 @@ namespace Telementor.Laps
             Brake = f.Brake,
             Gear = f.Gear,
             Steer = f.Steer,
+            Lat = f.Lat ?? double.NaN,
+            Lon = f.Lon ?? double.NaN,
         };
 
         private void Invalidate()
@@ -315,6 +320,9 @@ namespace Telementor.Laps
             var lap = new LapData { LapTime = lapTime, RecordedUtc = DateTime.UtcNow };
             int n = LapData.Bins;
             int j = 0;
+            var x = new float[n];
+            var y = new float[n];
+            bool located = true;
             for (int i = 0; i < n; i++)
             {
                 double p = (double)i / n;
@@ -330,6 +338,16 @@ namespace Telementor.Laps
                 lap.Brake[i] = v.Brake;
                 lap.Gear[i] = v.Gear;
                 lap.Steer[i] = v.Steer;
+
+                var (east, north) = FlatMap.ToMetres(v.Lat, v.Lon, s[0].Lat, s[0].Lon);
+                x[i] = (float)east;
+                y[i] = (float)north;
+                located &= double.IsFinite(east) && double.IsFinite(north);
+            }
+            if (located)
+            {
+                lap.X = x;
+                lap.Y = y;
             }
             return lap;
         }

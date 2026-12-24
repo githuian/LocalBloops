@@ -98,6 +98,8 @@ namespace Telementor.Laps
                 Brake = brake[i],
                 Gear = gear[i],
                 Steer = steer[i],
+                Lat = lat[i],
+                Lon = lon[i],
             };
 
             samples.Add(At(0, 0.0, 0.0));

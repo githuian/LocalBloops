@@ -32,6 +32,10 @@ namespace Telementor.Laps
         public float[] Gear { get; set; } = new float[Bins];
         public float[] Steer { get; set; } = new float[Bins];     // rad
 
+        /// <summary>The path driven, in metres east and north of where the lap began. Null without GPS, as in laps recorded live.</summary>
+        public float[]? X { get; set; }
+        public float[]? Y { get; set; }
+
         public bool IsWellFormed =>
             LapTime > 0 && Time?.Length == Bins && Speed?.Length == Bins && Throttle?.Length == Bins &&
             Brake?.Length == Bins && Gear?.Length == Bins && Steer?.Length == Bins;

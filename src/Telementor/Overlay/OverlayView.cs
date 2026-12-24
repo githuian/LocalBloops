@@ -42,6 +42,10 @@ namespace Telementor.Overlay
         private static readonly Pen BrakeRef = FrozenPen(Color.FromArgb(0x60, 0xE8, 0x3A, 0x3A), 1.5);
         private static readonly Pen BrakeLive = FrozenPen(Color.FromRgb(0xFF, 0x45, 0x45), 3.5);
 
+        private static readonly Pen LineRef = FrozenPen(Color.FromArgb(0xC0, 0x5A, 0xB4, 0xFF), 2.5);
+        private static readonly Pen GhostPen = FrozenPen(Color.FromRgb(0x5A, 0xB4, 0xFF), 1.5);
+        private static readonly Brush GhostFill = Frozen(new SolidColorBrush(Color.FromArgb(0x50, 0x5A, 0xB4, 0xFF)));
+
         // Shading under the reference traces (Settings.FillReferenceTraces).
         private static readonly Brush SpeedFill = Frozen(new SolidColorBrush(Color.FromArgb(0x38, 0x5A, 0xB4, 0xFF)));
         private static readonly Brush ThrottleFill = Frozen(new SolidColorBrush(Color.FromArgb(0x50, 0x2E, 0xCC, 0x55)));
@@ -127,17 +131,24 @@ namespace Telementor.Overlay
             DrawGearPanel(dc, gearRect, st, _controller.Settings.UseMph, dpi);
 
             var s = _controller.Settings;
-            double traceW = Math.Max(20, gearRect.Left - 6 - Pad);
+            double left = Pad;
+            if (s.ShowLineRadar)
+            {
+                var radarRect = new Rect(Pad, top, Math.Clamp(avail * 0.75, 60, Math.Max(60, w * 0.26)), avail);
+                DrawLineRadar(dc, radarRect, st, dpi);
+                left = radarRect.Right + 6;
+            }
+            double traceW = Math.Max(20, gearRect.Left - 6 - left);
             bool showSpeed = _controller.ShowSpeedChart;
             Rect speedRect = Rect.Empty, pedalRect;
             if (showSpeed)
             {
-                speedRect = new Rect(Pad, top, traceW, avail * 0.56 - 3);
-                pedalRect = new Rect(Pad, speedRect.Bottom + 6, traceW, avail - speedRect.Height - 6);
+                speedRect = new Rect(left, top, traceW, avail * 0.56 - 3);
+                pedalRect = new Rect(left, speedRect.Bottom + 6, traceW, avail - speedRect.Height - 6);
             }
             else
             {
-                pedalRect = new Rect(Pad, top, traceW, avail); // pedals take the full height
+                pedalRect = new Rect(left, top, traceW, avail); // pedals take the full height
             }
 
             double behindPct = s.MetersBehind / st.TrackLengthMeters;
@@ -146,6 +157,71 @@ namespace Telementor.Overlay
 
             if (showSpeed) DrawSpeedPanel(dc, speedRect, trace, st, s.UseMph, dpi);
             DrawPedalPanel(dc, pedalRect, trace, st, dpi);
+        }
+
+        // ---- line radar ----
+
+        /// <summary>
+        /// The track from above, with the direction of travel up: the car (white) in the middle, and the
+        /// reference (blue) with the line it drove, as far to the side as it really is.
+        /// </summary>
+        private void DrawLineRadar(DrawingContext dc, Rect r, RenderState st, double dpi)
+        {
+            const double Range = 6;                      // m from the middle to either side
+            const double CarLength = 4.6, CarWidth = 1.9; // m
+            if (r.Height < 40) return;
+            dc.DrawRoundedRectangle(PanelBrush, null, r, 4, 4);
+
+            var line = st.Reference?.Line;
+            var position = st.LinePosition;
+            if (line == null || position is not { Settled: true })
+            {
+                string why = st.Reference == null ? "no reference"
+                    : line == null ? "this reference has no position data"
+                    : "finding your position…";
+                var note = Format(why, 11, DimText, dpi, Ui);
+                note.MaxTextWidth = Math.Max(10, r.Width - 8);
+                note.TextAlignment = TextAlignment.Center;
+                dc.DrawText(note, new Point(r.Left + 4, r.Top + (r.Height - note.Height) / 2));
+                return;
+            }
+
+            double labelH = Math.Min(20, r.Height * 0.2);
+            var view = new Rect(r.Left, r.Top, r.Width, r.Height - labelH);
+            double scale = view.Width / 2 / Range, cx = view.Left + view.Width / 2, cy = view.Top + view.Height * 0.6;
+            dc.PushClip(new RectangleGeometry(view));
+            for (int m = -4; m <= 4; m += 2)
+            {
+                double x = cx + m * scale;
+                dc.DrawLine(GridPen, new Point(x, view.Top), new Point(x, view.Bottom));
+            }
+
+            // The reference's line, seen from its own position at this point of the lap.
+            double pct = st.Frame.LapDistPct;
+            var here = line.At(pct);
+            _points.Clear();
+            for (double d = -(view.Bottom - cy) / scale - 2; d <= (cy - view.Top) / scale + 2; d += 1)
+            {
+                var p = line.At(pct + d / st.TrackLengthMeters);
+                double dx = p.X - here.X, dy = p.Y - here.Y;
+                double right = dx * here.DirY - dy * here.DirX, forward = dx * here.DirX + dy * here.DirY;
+                _points.Add(new Point(cx + (right - position.Right) * scale, cy - forward * scale));
+            }
+            StrokePoints(dc, LineRef);
+
+            double carW = CarWidth * scale, carL = CarLength * scale;
+            double edge = view.Width / 2 - carW / 2; // further away, it stays at the edge
+            double ghostX = cx + Math.Clamp(-position.Right * scale, -edge, edge);
+            dc.DrawRoundedRectangle(GhostFill, GhostPen, new Rect(ghostX - carW / 2, cy - carL / 2, carW, carL), 3, 3);
+            dc.PushTransform(new RotateTransform(-position.Heading * 180 / Math.PI, cx, cy));
+            dc.DrawRoundedRectangle(Text, null, new Rect(cx - carW / 2, cy - carL / 2, carW, carL), 3, 3);
+            dc.Pop();
+            dc.Pop();
+
+            double off = Math.Round(Math.Abs(position.Right), 1);
+            string label = off < 0.3 ? "on the line"
+                : off.ToString("0.0", CultureInfo.InvariantCulture) + (position.Right > 0 ? " m right" : " m left");
+            DrawCentered(dc, label, new Rect(r.Left, r.Bottom - labelH, r.Width, labelH), 13, off < 0.3 ? Ahead : Text, dpi, UiBold);
         }
 
         // ---- header ----

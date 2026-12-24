@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $data = Join-Path $env:LOCALAPPDATA 'Telementor'
 New-Item -ItemType Directory -Force $data | Out-Null
 # The overlay starts bottom centre, which on this small screen can reach the sign.
-'{ "CarBounds": { "telementor_demo": { "Left": 40, "Top": 40, "Width": 520, "Height": 240 } } }' |
+'{ "ShowLineRadar": true, "CarBounds": { "telementor_demo": { "Left": 40, "Top": 40, "Width": 520, "Height": 240 } } }' |
     Set-Content (Join-Path $data 'settings.json')
 $log = Join-Path $data 'log.txt'
 if (Test-Path $log) { Remove-Item $log }
