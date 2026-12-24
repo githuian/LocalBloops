@@ -30,12 +30,16 @@ namespace Telementor
             Label = label;
             AutoPicked = autoPicked;
             Throttle = BlipFilter.WithoutBlips(lap);
+            ThrottlePoints = Laps.ThrottlePoints.Find(lap, Throttle);
         }
 
         public LapData Lap { get; }
 
         /// <summary>The lap's throttle as drawn: without downshift blips.</summary>
         public float[] Throttle { get; }
+
+        /// <summary>LapDistPct of every point where the lap gets back on the throttle.</summary>
+        public double[] ThrottlePoints { get; }
 
         public ReferenceKind Kind { get; }
         public string Label { get; }
@@ -101,6 +105,8 @@ namespace Telementor
         private volatile LapData? _last;
 
         private OverlayWindow? _overlay;
+        /// <summary>Belongs to the overlay: replaced with it and on screen only while it is. Null while turned off.</summary>
+        private ThrottleCueWindow? _throttleCue;
         private TrayIcon? _tray;
         private bool _disposed;
         private UpdateInfo? _update;
@@ -305,8 +311,34 @@ namespace Telementor
                 }));
             };
             _overlay = overlay;
+            CloseThrottleCue(); // belonged to the previous overlay
             overlay.Show(); // creates the HWND (hotkeys need it) before possibly hiding
             RefreshOverlayVisibility();
+        }
+
+        private void CloseThrottleCue()
+        {
+            _throttleCue?.Close();
+            _throttleCue = null;
+        }
+
+        private void RefreshThrottleCue()
+        {
+            if (_disposed || _overlay == null) return;
+            if (!Settings.ShowThrottleCue)
+            {
+                CloseThrottleCue();
+                return;
+            }
+            if (_overlay.IsVisible) _throttleCue ??= new ThrottleCueWindow(this, _overlay);
+            _throttleCue?.SetShown(_overlay.IsVisible);
+        }
+
+        public void SetShowThrottleCue(bool show)
+        {
+            Settings.ShowThrottleCue = show;
+            Settings.Save();
+            RefreshThrottleCue();
         }
 
         /// <summary>
@@ -318,6 +350,7 @@ namespace Telementor
             var o = _overlay;
             if (o == null) return;
             o.SetShown(!Settings.OverlayHidden && (_connected || o.IsUnlocked || Settings.ShowOutsideSession));
+            RefreshThrottleCue();
         }
 
         public void SetShowOutsideSession(bool show)
@@ -1061,6 +1094,7 @@ namespace Telementor
             Settings.PinnableWindow = pinnable;
             Settings.Save();
             _overlay?.ApplyPinnableStyle();
+            _throttleCue?.ApplyPinnableStyle();
         }
 
         public void SetFillReferenceTraces(bool fill)
@@ -1137,7 +1171,11 @@ namespace Telementor
             }
         }
 
-        public void OnTrayStateChanged() => _tray?.Refresh();
+        public void OnTrayStateChanged()
+        {
+            RefreshThrottleCue(); // unlocking can show the overlay by itself
+            _tray?.Refresh();
+        }
 
         public void Exit()
         {
@@ -1154,6 +1192,7 @@ namespace Telementor
             _demoMode = false;
             _demo.Dispose();
             _live.Dispose();
+            CloseThrottleCue();
             _overlay?.Close(); // saves a move that's still pending
             _tray?.Dispose();
             Settings.Save();

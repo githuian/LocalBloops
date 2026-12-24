@@ -36,6 +36,7 @@ namespace Telementor
         private readonly WF.ToolStripMenuItem _lapsFolder;
         private readonly WF.ToolStripMenuItem _demo;
         private readonly WF.ToolStripMenuItem _fill;
+        private readonly WF.ToolStripMenuItem _throttleCue;
         private readonly WF.ToolStripMenuItem _installUpdate;
         private readonly WF.ToolStripMenuItem _checkUpdates;
         private readonly WF.ToolStripMenuItem _autoUpdates;
@@ -67,6 +68,8 @@ namespace Telementor
             _outsideSession = new WF.ToolStripMenuItem("Show when not in a session", null, (_, _) => { _controller.SetShowOutsideSession(!_controller.Settings.ShowOutsideSession); Refresh(); });
 
             _fill = new WF.ToolStripMenuItem("Shade under reference traces", null, (_, _) => { _controller.SetFillReferenceTraces(!_controller.Settings.FillReferenceTraces); Refresh(); });
+            _throttleCue = new WF.ToolStripMenuItem("Throttle sign mid-screen (when the reference gets on it)", null,
+                (_, _) => { _controller.SetShowThrottleCue(!_controller.Settings.ShowThrottleCue); Refresh(); });
             _demo = new WF.ToolStripMenuItem("Demo mode (fake iRacing session)", null, (_, _) => { _controller.SetDemoMode(!_controller.DemoMode); Refresh(); });
 
             _garage61Search = new WF.ToolStripMenuItem("Open Garage 61 search", null, (_, _) => _controller.OpenGarage61Search());
@@ -120,6 +123,7 @@ namespace Telementor
             menu.Items.Add(_unlock);
             menu.Items.Add(_hide);
             menu.Items.Add(_outsideSession);
+            menu.Items.Add(_throttleCue);
             menu.Items.Add(_speedChart);
             menu.Items.Add(_fill);
             menu.Items.Add(_mph);
@@ -159,6 +163,7 @@ namespace Telementor
             bool hasCombo = session != null && session.HasCombo;
             _demo.Checked = _controller.DemoMode;
             _fill.Checked = _controller.Settings.FillReferenceTraces;
+            _throttleCue.Checked = _controller.Settings.ShowThrottleCue;
             _status.Text = _controller.DemoMode
                 ? "Demo mode: fake session (iRacing ignored)"
                 : _controller.Connected

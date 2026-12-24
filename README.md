@@ -102,6 +102,7 @@ The app runs from the tray icon; the top of its menu shows the version (and *Deb
 | Use the fastest `.ibt` or saved lap in the laps folder | Happens automatically when you join a track/car; tray → *Find fastest .ibt / saved lap in laps folder* reruns it and uses what it finds. |
 | Compare to your best | Tray → *Use my best lap* |
 | Compare to your last lap | Tray → *Use last lap* |
+| Throttle sign | Tray → *Throttle sign mid-screen* (on by default). A big green **THROTTLE** flashes in the middle of the sim's window as you pass a point where the reference lap gets back on the throttle. Downshift blips, short taps and easing off without releasing the pedal don't trigger it, and it stays off in the pits. It hides with the overlay. While the overlay is unlocked, a faint sign shows where it will be. In pinnable mode it's a second window, *Telementor throttle sign*. |
 | Show/hide the speed chart | Tray → *Show speed chart* (off by default, remembered per car; when off, the throttle/brake trace uses the full height) |
 | Shaded reference traces | Tray → *Shade under reference traces* (on by default; turn it off to draw the reference as plain lines) |
 | Speed units | Tray → *Speed in mph* (km/h by default) |

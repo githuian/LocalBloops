@@ -70,6 +70,9 @@ namespace Telementor
 
         /// <summary>Shade the area under the reference traces instead of drawing just a line.</summary>
         public bool FillReferenceTraces { get; set; } = true;
+
+        /// <summary>Flash a THROTTLE sign mid-screen where the reference lap gets on the throttle.</summary>
+        public bool ShowThrottleCue { get; set; } = true;
         public double MetersBehind { get; set; } = 150;
         public double MetersAhead { get; set; } = 500;
         public bool OverlayHidden { get; set; }
