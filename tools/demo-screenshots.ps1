@@ -1,5 +1,5 @@
-# Runs Telementor in demo mode on the build machine and photographs the throttle sign: when it shows, how it
-# looks, and whether nothing at all is left of it afterwards, both with the overlay locked and unlocked.
+# Runs Telementor in demo mode on the build machine and photographs the THROTTLE and BRAKE signs: when they show, how they
+# look, and whether nothing at all is left of them afterwards, both with the overlay locked and unlocked.
 # Only for the build machine: it replaces Telementor's settings.
 param(
     [string]$Exe = 'artifacts/publish/Telementor.exe',
@@ -62,13 +62,13 @@ try {
     $lit = $null
     $unlocked = $false
     # The demo has a reference lap after its first full lap, about 90 s in.
-    while ($clock.Elapsed.TotalSeconds -lt 190 -and $signs.Count -lt 6) {
+    while ($clock.Elapsed.TotalSeconds -lt 190 -and $signs.Count -lt 12) {
         [System.Windows.Forms.Application]::DoEvents()
         if ($app.HasExited) { throw "Telementor closed by itself (exit code $($app.ExitCode))" }
         $now = $clock.Elapsed.TotalSeconds
         $bmp = Get-Picture $strip
         if ((Get-Print $bmp) -ne $empty) {
-            if ($null -eq $lit) { $lit = @{ Start = $now; Frames = 0; Full = $false } }
+            if ($null -eq $lit) { $lit = @{ Start = $now; Frames = 0; Full = $false; Kind = '' } }
             $n = $signs.Count + 1
             $age = $now - $lit.Start
             $middle = $bmp.GetPixel(40, 74)
@@ -78,14 +78,15 @@ try {
             if (-not $lit.Full -and $age -gt 0.25) {
                 (Get-Picture $screen).Save((Join-Path $Out "sign$n-screen.png"))
                 $lit.Full = $true
+                $lit.Kind = if ($middle.R -gt $middle.G) { 'Brake' } else { 'Throttle' }
             }
             if ($age -gt 3) { throw 'The sign is still on after 3 s' }
         }
         elseif ($null -ne $lit) {
-            $signs.Add([pscustomobject]@{ Sign = $signs.Count + 1; At = [Math]::Round($lit.Start, 1); Seconds = [Math]::Round($now - $lit.Start, 2); Frames = $lit.Frames; Unlocked = $unlocked })
+            $signs.Add([pscustomobject]@{ Sign = $signs.Count + 1; Kind = $lit.Kind; At = [Math]::Round($lit.Start, 1); Seconds = [Math]::Round($now - $lit.Start, 2); Frames = $lit.Frames; Unlocked = $unlocked })
             (Get-Picture $screen).Save((Join-Path $Out "sign$($signs.Count)-gone.png"))
             $lit = $null
-            if ($signs.Count -eq 3) {
+            if ($signs.Count -eq 7) {
                 # Ctrl+Shift+L: from here on the overlay is unlocked while the car drives.
                 foreach ($key in 0x11, 0x10, 0x4C) { [Demo.Keys]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
                 foreach ($key in 0x4C, 0x10, 0x11) { [Demo.Keys]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
@@ -117,4 +118,7 @@ finally {
 }
 if (Select-String -Path $log -SimpleMatch '[ERROR]') { throw 'Telementor logged an error' }
 if (-not (Select-String -Path $log -SimpleMatch "Saved the line radar's place")) { throw 'Dragging the line radar was not saved' }
-if ($signs.Count -lt 6) { throw "Saw only $($signs.Count) signs" }
+foreach ($kind in 'Throttle', 'Brake') {
+    $seen = @($signs | Where-Object Kind -eq $kind).Count
+    if ($seen -lt 4) { throw "Saw only $seen $kind signs" }
+}

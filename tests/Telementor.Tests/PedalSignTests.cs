@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Telementor.Tests
 {
-    public sealed class ThrottleCueTests
+    public sealed class PedalSignTests
     {
         /// <summary>A 100 s lap at constant speed (0.05 s per bin), full throttle except in the given stretches.</summary>
         private static LapData Lap(params (double From, double To, float Throttle)[] stretches)
@@ -23,7 +23,7 @@ namespace Telementor.Tests
             return lap;
         }
 
-        private static double[] Points(LapData lap, double level) => ThrottlePoints.Find(lap, lap.Throttle, level);
+        private static double[] Points(LapData lap, double level) => PedalPoints.Find(lap, lap.Throttle, level);
 
         private static void AssertPoints(LapData lap, params double[] expected) => AssertPointsAt(0.5, lap, expected);
 
@@ -74,8 +74,23 @@ namespace Telementor.Tests
         public void Finds_nothing_without_a_change(float throttle) =>
             AssertPoints(Lap((0, 1, throttle)));
 
+        /// <summary>The brake is the other way round: on for short stretches. A light corner counts at 10 %, a dab doesn't.</summary>
+        [Fact]
+        public void Finds_where_braking_starts()
+        {
+            var lap = Lap();
+            for (int i = 200; i < 300; i++) lap.Brake[i] = 0.8f;   // 0.10 to 0.15
+            for (int i = 1000; i < 1004; i++) lap.Brake[i] = 0.5f; // a dab of 0.2 s
+            for (int i = 1200; i < 1240; i++) lap.Brake[i] = 0.3f; // 0.60 to 0.62
+            var all = PedalPoints.Find(lap, lap.Brake, 0.1);
+            Assert.Equal(2, all.Length);
+            Assert.InRange(all[0], 0.099, 0.101);
+            Assert.InRange(all[1], 0.599, 0.601);
+            Assert.Single(PedalPoints.Find(lap, lap.Brake, 0.5));
+        }
+
         /// <summary>Drives from one point on the lap to another at 60 updates/s, and returns when the sign was on.</summary>
-        private static (double Pct, double Strength)[] Drive(ThrottleCue cue, double[] points, double from, double to, double start = 1000)
+        private static (double Pct, double Strength)[] Drive(PedalCue cue, double[] points, double from, double to, double start = 1000)
         {
             const double step = 0.01 / 60; // a 100 s lap
             int n = (int)Math.Round((to - from) / step);
@@ -86,7 +101,7 @@ namespace Telementor.Tests
                 .ToArray();
         }
 
-        private const double Total = ThrottleCue.FadeIn + ThrottleCue.Hold + ThrottleCue.FadeOut;
+        private const double Total = PedalCue.FadeIn + PedalCue.Hold + PedalCue.FadeOut;
 
         [Theory]
         [InlineData(0.15)]
@@ -95,7 +110,7 @@ namespace Telementor.Tests
         public void Lights_up_at_the_point_then_fades(double point)
         {
             double at = point < 0.1 ? point + 1 : point;
-            var lit = Drive(new ThrottleCue(), new[] { point }, at - 0.02, at + 0.02);
+            var lit = Drive(new PedalCue(), new[] { point }, at - 0.02, at + 0.02);
             Assert.InRange(lit[0].Pct, at, at + 0.0004);
             Assert.InRange(lit[0].Strength, 0.01, 0.5); // fades in
             Assert.Contains(lit, x => x.Strength == 1);
@@ -107,7 +122,7 @@ namespace Telementor.Tests
         [Fact]
         public void Stays_off_when_the_car_is_moved_past_the_point()
         {
-            var cue = new ThrottleCue();
+            var cue = new PedalCue();
             var points = new[] { 0.15 };
             Assert.Equal(0, cue.Update(points, 0.10, 1));
             Assert.Equal(0, cue.Update(points, 0.40, 1.02)); // tow
@@ -117,7 +132,7 @@ namespace Telementor.Tests
         [Fact]
         public void Goes_off_when_the_reference_changes()
         {
-            var cue = new ThrottleCue();
+            var cue = new PedalCue();
             Assert.NotEmpty(Drive(cue, new[] { 0.15 }, 0.149, 0.151));
             Assert.Equal(0, cue.Update(new[] { 0.7 }, 0.1511, 1000.2));
         }

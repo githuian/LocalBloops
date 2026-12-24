@@ -77,6 +77,15 @@ namespace Telementor
         /// <summary>How far the reference's throttle has to go for that, in percent (10 to 95).</summary>
         public int ThrottleCuePercent { get; set; } = 50;
 
+        /// <summary>Flash a BRAKE sign mid-screen where the reference lap starts braking.</summary>
+        public bool ShowBrakeCue { get; set; } = true;
+
+        /// <summary>
+        /// How far the reference's brake has to go for that, in percent (10 to 95). Lower than for the throttle:
+        /// many corners need little brake, and the start of braking is what counts.
+        /// </summary>
+        public int BrakeCuePercent { get; set; } = 10;
+
         /// <summary>Show how far left or right of the reference line the car is.</summary>
         public bool ShowLineRadar { get; set; }
 

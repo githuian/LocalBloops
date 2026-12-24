@@ -3,10 +3,10 @@ using System;
 namespace Telementor.Overlay
 {
     /// <summary>
-    /// Decides when the throttle sign is on screen: it lights up as the car passes a point where the
-    /// reference lap gets on the throttle, stays for a moment and fades out until nothing is left.
+    /// Decides when a pedal's sign is on screen: it lights up as the car passes a point where the
+    /// reference lap gets on that pedal, stays for a moment and fades out until nothing is left.
     /// </summary>
-    public sealed class ThrottleCue
+    public sealed class PedalCue
     {
         public const double FadeIn = 0.1;  // s
         public const double Hold = 0.5;    // s at full strength
@@ -18,6 +18,9 @@ namespace Telementor.Overlay
         private double _pct = double.NaN;
         private double _litAt = double.NegativeInfinity;
 
+        /// <summary>When the sign last lit up, by the clock given to <see cref="Update"/>.</summary>
+        public double LitAt => _litAt;
+
         /// <summary>Forgets the car's position and turns the sign off: not driving, or no reference.</summary>
         public void Reset()
         {
@@ -25,7 +28,7 @@ namespace Telementor.Overlay
             _litAt = double.NegativeInfinity;
         }
 
-        /// <param name="points">The reference lap's <see cref="Laps.ThrottlePoints"/>; a new array starts afresh.</param>
+        /// <param name="points">The reference lap's <see cref="Laps.PedalPoints"/>; a new array starts afresh.</param>
         /// <param name="pct">The car's LapDistPct.</param>
         /// <param name="now">Wall clock in seconds.</param>
         /// <returns>How strongly to show the sign, 0 (off) to 1.</returns>

@@ -111,8 +111,8 @@ namespace Telementor
 
         private OverlayWindow? _overlay;
         /// <summary>Belongs to the overlay: replaced with it and on screen only while it is. Null while turned off.</summary>
-        private ThrottleCueWindow? _throttleCue;
-        /// <summary>Same as the throttle sign.</summary>
+        private PedalSignWindow? _pedalSign;
+        /// <summary>Same as the pedal sign.</summary>
         private LineRadarWindow? _lineRadar;
         private TrayIcon? _tray;
         private bool _disposed;
@@ -318,16 +318,16 @@ namespace Telementor
                 }));
             };
             _overlay = overlay;
-            CloseThrottleCue(); // belonged to the previous overlay
+            ClosePedalSign(); // belonged to the previous overlay
             CloseLineRadar();
             overlay.Show(); // creates the HWND (hotkeys need it) before possibly hiding
             RefreshOverlayVisibility();
         }
 
-        private void CloseThrottleCue()
+        private void ClosePedalSign()
         {
-            _throttleCue?.Close();
-            _throttleCue = null;
+            _pedalSign?.Close();
+            _pedalSign = null;
         }
 
         private void CloseLineRadar()
@@ -349,23 +349,37 @@ namespace Telementor
             _lineRadar?.SetShown(_overlay.IsVisible);
         }
 
-        private void RefreshThrottleCue()
+        private void RefreshPedalSign()
         {
             if (_disposed || _overlay == null) return;
-            if (!Settings.ShowThrottleCue)
+            if (!Settings.ShowThrottleCue && !Settings.ShowBrakeCue)
             {
-                CloseThrottleCue();
+                ClosePedalSign();
                 return;
             }
-            if (_overlay.IsVisible) _throttleCue ??= new ThrottleCueWindow(this, _overlay);
-            _throttleCue?.SetShown(_overlay.IsVisible);
+            if (_overlay.IsVisible) _pedalSign ??= new PedalSignWindow(this, _overlay);
+            _pedalSign?.SetShown(_overlay.IsVisible);
         }
 
         public void SetShowThrottleCue(bool show)
         {
             Settings.ShowThrottleCue = show;
             Settings.Save();
-            RefreshThrottleCue();
+            RefreshPedalSign();
+        }
+
+        public void SetShowBrakeCue(bool show)
+        {
+            Settings.ShowBrakeCue = show;
+            Settings.Save();
+            RefreshPedalSign();
+        }
+
+        /// <summary>The sign picks the new level up by itself.</summary>
+        public void SetBrakeCuePercent(int percent)
+        {
+            Settings.BrakeCuePercent = percent;
+            Settings.Save();
         }
 
         /// <summary>The sign picks the new level up by itself.</summary>
@@ -384,7 +398,7 @@ namespace Telementor
             var o = _overlay;
             if (o == null) return;
             o.SetShown(!Settings.OverlayHidden && (_connected || o.IsUnlocked || Settings.ShowOutsideSession));
-            RefreshThrottleCue();
+            RefreshPedalSign();
             RefreshLineRadar();
         }
 
@@ -1137,7 +1151,7 @@ namespace Telementor
             Settings.PinnableWindow = pinnable;
             Settings.Save();
             _overlay?.ApplyPinnableStyle();
-            _throttleCue?.ApplyPinnableStyle();
+            _pedalSign?.ApplyPinnableStyle();
             _lineRadar?.ApplyPinnableStyle();
         }
 
@@ -1224,7 +1238,7 @@ namespace Telementor
 
         public void OnTrayStateChanged()
         {
-            RefreshThrottleCue(); // unlocking can show the overlay by itself
+            RefreshPedalSign(); // unlocking can show the overlay by itself
             RefreshLineRadar();
             _tray?.Refresh();
         }
@@ -1244,7 +1258,7 @@ namespace Telementor
             _demoMode = false;
             _demo.Dispose();
             _live.Dispose();
-            CloseThrottleCue();
+            ClosePedalSign();
             CloseLineRadar();
             _overlay?.Close(); // saves a move that's still pending
             _tray?.Dispose();

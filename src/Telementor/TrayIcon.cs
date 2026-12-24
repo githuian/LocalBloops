@@ -39,6 +39,8 @@ namespace Telementor
         private readonly WF.ToolStripMenuItem _lineRadar;
         private readonly WF.ToolStripMenuItem _throttleCue;
         private readonly WF.ToolStripMenuItem _throttleCueLevel;
+        private readonly WF.ToolStripMenuItem _brakeCue;
+        private readonly WF.ToolStripMenuItem _brakeCueLevel;
         private readonly WF.ToolStripMenuItem _installUpdate;
         private readonly WF.ToolStripMenuItem _checkUpdates;
         private readonly WF.ToolStripMenuItem _autoUpdates;
@@ -78,6 +80,12 @@ namespace Telementor
             foreach (int percent in new[] { 10, 25, 50, 75, 90 })
                 _throttleCueLevel.DropDownItems.Add(new WF.ToolStripMenuItem($"{percent}%", null,
                     (_, _) => { _controller.SetThrottleCuePercent(percent); Refresh(); }) { Tag = percent });
+            _brakeCue = new WF.ToolStripMenuItem("Brake sign (when the reference brakes)", null,
+                (_, _) => { _controller.SetShowBrakeCue(!_controller.Settings.ShowBrakeCue); Refresh(); });
+            _brakeCueLevel = new WF.ToolStripMenuItem();
+            foreach (int percent in new[] { 10, 25, 50, 75, 90 })
+                _brakeCueLevel.DropDownItems.Add(new WF.ToolStripMenuItem($"{percent}%", null,
+                    (_, _) => { _controller.SetBrakeCuePercent(percent); Refresh(); }) { Tag = percent });
             _demo = new WF.ToolStripMenuItem("Demo mode (fake iRacing session)", null, (_, _) => { _controller.SetDemoMode(!_controller.DemoMode); Refresh(); });
 
             _garage61Search = new WF.ToolStripMenuItem("Open Garage 61 search", null, (_, _) => _controller.OpenGarage61Search());
@@ -133,6 +141,8 @@ namespace Telementor
             menu.Items.Add(_outsideSession);
             menu.Items.Add(_throttleCue);
             menu.Items.Add(_throttleCueLevel);
+            menu.Items.Add(_brakeCue);
+            menu.Items.Add(_brakeCueLevel);
             menu.Items.Add(_lineRadar);
             menu.Items.Add(_speedChart);
             menu.Items.Add(_fill);
@@ -178,6 +188,10 @@ namespace Telementor
             int level = _controller.Settings.ThrottleCuePercent;
             _throttleCueLevel.Text = $"Throttle sign appears at {level}% throttle";
             foreach (WF.ToolStripMenuItem item in _throttleCueLevel.DropDownItems) item.Checked = item.Tag is int p && p == level;
+            _brakeCue.Checked = _brakeCueLevel.Enabled = _controller.Settings.ShowBrakeCue;
+            int brakeLevel = _controller.Settings.BrakeCuePercent;
+            _brakeCueLevel.Text = $"Brake sign appears at {brakeLevel}% brake";
+            foreach (WF.ToolStripMenuItem item in _brakeCueLevel.DropDownItems) item.Checked = item.Tag is int p && p == brakeLevel;
             _status.Text = _controller.DemoMode
                 ? "Demo mode: fake session (iRacing ignored)"
                 : _controller.Connected
