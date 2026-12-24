@@ -53,6 +53,20 @@ jobs:
           if (Select-String -Path $log -SimpleMatch '[ERROR]') { throw 'Telementor logged an error' }
           if (-not (Select-String -Path $log -SimpleMatch "Session: car")) { throw 'The demo session did not start' }
 
+      # Test builds only: it takes about three minutes.
+      - name: Photograph the throttle sign in demo mode
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: ./tools/demo-screenshots.ps1
+        timeout-minutes: 5
+
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: demo-screenshots
+          path: artifacts/screenshots
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
           name: Telementor-Setup
