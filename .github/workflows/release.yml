@@ -21,6 +21,10 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - name: Test
+        run: dotnet test tests/Telementor.Tests -c Release --logger "console;verbosity=normal"
+        timeout-minutes: 5
+
       - name: Install Inno Setup if missing
         shell: pwsh
         run: |

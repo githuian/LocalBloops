@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using Telementor.Garage61;
 using Telementor.Laps;
 using Telementor.Overlay;
 using SD = System.Drawing;
@@ -24,6 +26,9 @@ namespace Telementor
         private readonly WF.ToolStripMenuItem _startup;
         private readonly WF.ToolStripMenuItem _pinnable;
         private readonly WF.ToolStripMenuItem _outsideSession;
+        private readonly WF.ToolStripMenuItem _teamLap;
+        private readonly WF.ToolStripMenuItem _teams;
+        private readonly WF.ToolStripMenuItem _garage61Login;
         private readonly WF.ToolStripMenuItem _garage61Search;
         private readonly WF.ToolStripMenuItem _garage61Save;
         private readonly WF.ToolStripMenuItem _garage61AutoPick;
@@ -66,6 +71,15 @@ namespace Telementor
             _garage61Search = new WF.ToolStripMenuItem("Open Garage 61 search", null, (_, _) => _controller.OpenGarage61Search());
             _garage61Save = new WF.ToolStripMenuItem("Save Garage 61 link for this track/car (from clipboard)", null, (_, _) => _controller.SaveGarage61LinkFromClipboard());
 
+            _teamLap = new WF.ToolStripMenuItem("Get fastest team lap now", null, (_, _) => _controller.GetTeamLap());
+            _teams = new WF.ToolStripMenuItem("Garage 61 team");
+            _garage61Login = new WF.ToolStripMenuItem("Log in to Garage 61…", null, (_, _) =>
+            {
+                if (_controller.Garage61LoginPending) _controller.CancelGarage61Login();
+                else if (_controller.Garage61Account != null) _controller.LogOutOfGarage61();
+                else _controller.LogInToGarage61();
+            });
+
             _lapsFolder = new WF.ToolStripMenuItem("Laps folder…", null, (_, _) => _controller.BrowseForLapsFolder());
 
             _garage61AutoPick = new WF.ToolStripMenuItem("Auto-pick fastest Garage 61 lap (Downloads + laps folder)", null,
@@ -84,6 +98,10 @@ namespace Telementor
             menu.Items.Add(_track);
             menu.Items.Add(_car);
             menu.Items.Add(_reference);
+            menu.Items.Add(new WF.ToolStripSeparator());
+            menu.Items.Add(_teamLap);
+            menu.Items.Add(_teams);
+            menu.Items.Add(_garage61Login);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(_garage61Search);
             menu.Items.Add(_garage61Save);
@@ -177,6 +195,7 @@ namespace Telementor
                 ? "Search Garage 61: " + Truncate(session!.Describe(), 80).Replace("&", "&&")
                 : "Open Garage 61 search";
             _garage61Save.Visible = inSession;
+            RefreshGarage61Login();
 
             var update = _controller.AvailableUpdate;
             _installUpdate.Visible = update != null;
@@ -186,6 +205,35 @@ namespace Telementor
 
             string tip = "Telementor — " + (_controller.Connected ? "connected" : "waiting for iRacing");
             _icon.Text = Truncate(tip, 63);
+        }
+
+        private void RefreshGarage61Login()
+        {
+            var account = _controller.Garage61Account;
+            var team = _controller.Garage61Team;
+            _garage61Login.Text = _controller.Garage61LoginPending ? "Cancel the Garage 61 login (waiting for your browser)"
+                : account != null ? $"Log out of Garage 61 ({MenuText(Truncate(account.Name, 40))})"
+                : "Log in to Garage 61…";
+
+            _teamLap.Visible = account != null;
+            _teamLap.Enabled = !_controller.TeamLapBusy;
+            _teamLap.Text = _controller.TeamLapBusy ? "Getting the fastest team lap…" : "Get fastest team lap now";
+
+            var teams = account?.Teams ?? Array.Empty<G61Team>();
+            _teams.Visible = teams.Length > 0;
+            _teams.Text = "Garage 61 team: " + (team != null ? MenuText(Truncate(team.Name, 40)) : "choose one");
+            // Rebuilt only when the teams change, so an open submenu isn't pulled away.
+            if (!teams.Select(t => t.Slug).SequenceEqual(_teams.DropDownItems.Cast<WF.ToolStripItem>().Select(i => i.Name ?? "")))
+            {
+                _teams.DropDownItems.Clear();
+                foreach (var t in teams)
+                {
+                    string slug = t.Slug;
+                    _teams.DropDownItems.Add(new WF.ToolStripMenuItem(MenuText(Truncate(t.Name, 60)), null,
+                        (_, _) => _controller.SetGarage61Team(slug)) { Name = slug });
+                }
+            }
+            foreach (WF.ToolStripMenuItem item in _teams.DropDownItems) item.Checked = item.Name == team?.Slug;
         }
 
         /// <param name="onClick">Runs if the user clicks this notification.</param>

@@ -10,7 +10,10 @@ installer script in `installer/`, helper scripts in `tools/`. See README.md for 
   Stop Telementor before building or launching another build.
 - `Telementor.exe --demo` starts a fake iRacing session (also in the tray menu), so the overlay can be tested
   without the sim.
-- Logs and settings are in `%LOCALAPPDATA%\Telementor` (`log.txt`, `settings.json`, `ibt-index.json`, and
+- `dotnet test tests/Telementor.Tests` runs the tests (Windows only; the release workflow runs them too). They use
+  a fake Garage 61 on this computer, never the real one.
+- Logs and settings are in `%LOCALAPPDATA%\Telementor` (`log.txt`, `settings.json`, `ibt-index.json`,
+  `garage61-login.dat` (encrypted), `garage61\` (team laps), and
   `laps\` unless `LapsFolder` in settings points elsewhere).
 
 ## Releasing

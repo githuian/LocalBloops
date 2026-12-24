@@ -1,6 +1,6 @@
 # Regenerates src\Telementor\Assets\Garage61Map.json: iRacing TrackID/CarID -> Garage 61 track/car ID,
-# used by the tray's "Search Garage 61 for this track/car". Run it at build time only. The app itself
-# never calls Garage 61; it just ships this table.
+# used by the tray's "Search Garage 61 for this track/car". Run it at build time only. The app ships
+# this table, and learns IDs it lacks when it gets a team lap.
 #
 # Needs a Garage 61 personal access token (garage61.net -> Developer portal). Put it in an environment
 # variable instead of on the command line so it doesn't end up in shell history:

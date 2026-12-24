@@ -129,6 +129,9 @@ namespace Telementor
         /// <summary>Look for a newer release on GitHub at startup and twice a day.</summary>
         public bool CheckForUpdates { get; set; } = true;
 
+        /// <summary>Slug of the Garage 61 team whose laps to use. The login itself is never kept in this file.</summary>
+        public string? Garage61Team { get; set; }
+
         /// <summary>Garage 61 track IDs saved from search links, keyed by iRacing TrackID.</summary>
         public Dictionary<string, int> Garage61Tracks { get; set; } = new Dictionary<string, int>();
 

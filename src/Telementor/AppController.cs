@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using Telementor.Garage61;
 using Telementor.Laps;
 using Telementor.Overlay;
 using Telementor.Telemetry;
@@ -39,7 +40,7 @@ namespace Telementor
         public ReferenceKind Kind { get; }
         public string Label { get; }
 
-        /// <summary>Chosen by the Garage 61 auto-pick rather than by the user.</summary>
+        /// <summary>Chosen by the app (a folder search or the team lap) rather than loaded by the user.</summary>
         public bool AutoPicked { get; }
     }
 
@@ -68,7 +69,7 @@ namespace Telementor
     /// Wires live telemetry, the lap recorder, the reference lap, the overlay and the tray.
     /// Telemetry callbacks run on the reader thread; UI work is marshalled to the dispatcher.
     /// </summary>
-    public sealed class AppController : IDisposable
+    public sealed partial class AppController : IDisposable
     {
         private const string PbLabel = "Local PB";
 
@@ -109,9 +110,17 @@ namespace Telementor
         private volatile ReferenceLap? _folderBest;
 
         public AppController(Dispatcher ui)
+            : this(ui, Settings.Load(), new Garage61Client(Path.Combine(AppPaths.Root, "garage61-login.dat")),
+                Path.Combine(AppPaths.Root, "garage61"))
+        {
+        }
+
+        internal AppController(Dispatcher ui, Settings settings, Garage61Client garage61, string teamLapsFolder)
         {
             _ui = ui;
-            Settings = Settings.Load();
+            Settings = settings;
+            _garage61 = garage61;
+            _teamLapsFolder = teamLapsFolder;
             _recorder.OffTrackInvalidates = Settings.OffTrackInvalidatesLap;
             LapStore.Folder = Settings.EffectiveLapsFolder;
         }
@@ -934,7 +943,7 @@ namespace Telementor
 
         /// <summary>
         /// Opens Garage 61's lap search in the default browser, filtered to the current track/car
-        /// while iRacing is in a session. Telementor itself still never contacts Garage 61.
+        /// while iRacing is in a session.
         /// </summary>
         public void OpenGarage61Search()
         {
@@ -1005,6 +1014,7 @@ namespace Telementor
         {
             if (_disposed) return;
             _disposed = true;
+            _closing.Cancel();
             _updateTimer?.Stop();
             _demoMode = false;
             _demo.Dispose();

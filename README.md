@@ -94,6 +94,7 @@ The app runs from the tray icon; the top of its menu shows the version (and *Deb
 | Move/resize the overlay | **Ctrl+Shift+L** (or tray → *Unlock overlay*) unlocks it and adds an orange border. Drag anywhere inside to move it, or drag an edge or the bottom-right corner to resize, then press it again to lock. The position is saved. If another app already owns a hotkey, a tray notification says so; use the tray menu instead. |
 | Hide/show the overlay | **Ctrl+Shift+H**, or double-click the tray icon. The overlay also hides by itself whenever iRacing isn't in a session, and comes back when you join one (tray → *Show when not in a session* keeps it on screen). While unlocked it stays visible so you can position it. |
 | Find laps on Garage 61 | Tray → *Search Garage 61: {track} · {car}* (e.g. *Search Garage 61: Circuit de Spa-Francorchamps (Grand Prix) · Mazda MX-5 Cup*) opens Garage 61's lap search in your browser, filtered to the session's track and car. Outside a session it reads *Open Garage 61 search* and opens the unfiltered search. If Telementor doesn't know Garage 61's IDs for the combo yet, it opens the unfiltered search: pick the track and car there, copy the address bar, then choose tray → *Save Garage 61 link for this track/car (from clipboard)*. |
+| Get the fastest team lap from Garage 61 | Tray → *Log in to Garage 61…*, approve access in your browser, and pick your team under *Garage 61 team*. In a session, tray → *Get fastest team lap now* downloads the fastest teammate lap and makes it the reference, see [Garage 61 team laps](#garage-61-team-laps). |
 | Overlay a Garage 61 lap | Download the lap's telemetry CSV from Garage 61, then go to tray → *Load reference from Garage 61 CSV…* (opens in your laps folder if you set one, otherwise `Downloads`). The lap stays the reference across sessions and restarts until you pick another one. If the session's track length differs from the lap's by more than 3%, a tray notification warns you. |
 | Use the fastest Garage 61 lap automatically | Keep Garage 61 CSV exports in `Downloads` or anywhere in the laps folder, sorted into subfolders however you like (e.g. `gt4\bmw\`). When you join a track/car, Telementor picks the fastest one for it as the reference (tray → *Auto-pick fastest Garage 61 lap (Downloads + laps folder)*, on by default; *Pick fastest Garage 61 lap now* reruns it, and waits up to 6 s for a file that's still downloading or in use). A file matches when its name contains every word of iRacing's car name and track/layout name (case, accents and punctuation ignored) and the lap's GPS track length is within 3% of the session's. A Garage 61 lap you loaded by hand for the same track is kept. With no match, your personal best is used. |
 | Load a reference from an `.ibt` | Tray → *Load reference from .ibt…* (opens in your laps folder if you set one, otherwise `Documents\iRacing\telemetry`). The fastest valid lap in the file is used. |
@@ -125,7 +126,20 @@ The app runs from the tray icon; the top of its menu shows the version (and *Deb
 
 ## Garage 61 CSV import
 
-Garage 61 exports one lap per file, sampled at 60 Hz, with `Speed`, `LapDistPct`, `Throttle`, `Brake`, `Gear`, `SteeringWheelAngle` and GPS columns, but no time column. Telementor rebuilds elapsed time from the row number, using the lap time in the file name (`… - 07.48.607 - id.csv`), and measures the track length from the GPS points. If the rows don't match a steady sample rate, it falls back to integrating distance over speed. The file is only read from disk; Telementor never contacts Garage 61. The search menu item only hands a link to your browser.
+Garage 61 exports one lap per file, sampled at 60 Hz, with `Speed`, `LapDistPct`, `Throttle`, `Brake`, `Gear`, `SteeringWheelAngle` and GPS columns, but no time column. Telementor rebuilds elapsed time from the row number, using the lap time in the file name (`… - 07.48.607 - id.csv`), and measures the track length from the GPS points. If the rows don't match a steady sample rate, it falls back to integrating distance over speed. The file is only read from disk. The search menu item only hands a link to your browser.
+
+## Garage 61 team laps
+
+*Get fastest team lap now* picks the fastest lap that:
+
+- was driven by someone else in the chosen Garage 61 team,
+- is on the session's track and layout, in the same car, with the same setup type (open or fixed),
+- is from the current season, and
+- is a clean, full lap whose telemetry you're allowed to see.
+
+There's no fallback to older seasons or the other setup type. If nothing fits, or Garage 61 can't be reached, a notification says why and your current reference stays. The lap is the reference until you pick another one, change track or car, or restart Telementor. Downloads are kept in `%LocalAppData%\Telementor\garage61` and reused; the automatic pick from `Downloads` and the laps folder doesn't look there, because it can't tell open from fixed setups.
+
+You log in on Garage 61's own page in your browser, so Telementor never sees your password. It asks only for *driving data* (your laps and your teammates'), and only reads. The login is stored encrypted for your Windows user in `garage61-login.dat`, never in the settings or the log. Telementor contacts Garage 61 only when you log in or ask for a team lap. *Log out of Garage 61* deletes the login from your computer.
 
 ## Personal bests
 

@@ -22,6 +22,8 @@ namespace Telementor.Telemetry
         public string CarPath { get; private set; } = "";
         public string CarScreenName { get; private set; } = "";
         public string CarId { get; private set; } = "";
+        /// <summary>Whether the session has a fixed setup; null when iRacing doesn't say.</summary>
+        public bool? FixedSetup { get; private set; }
 
         public bool HasCombo => TrackId.Length > 0 && CarPath.Length > 0;
 
@@ -38,6 +40,7 @@ namespace Telementor.Telemetry
                 TrackId = Value(yaml, "TrackID"),
                 TrackDisplayName = Value(yaml, "TrackDisplayName"),
                 TrackConfigName = Value(yaml, "TrackConfigName"),
+                FixedSetup = Value(yaml, "IsFixedSetup") switch { "1" => true, "0" => false, _ => null },
             };
 
             var len = Regex.Match(yaml, @"^\s*TrackLength:\s*([\d.]+)\s*(km|mi)", RegexOptions.Multiline);
