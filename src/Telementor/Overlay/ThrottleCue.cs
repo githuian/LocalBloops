@@ -4,12 +4,13 @@ namespace Telementor.Overlay
 {
     /// <summary>
     /// Decides when the throttle sign is on screen: it lights up as the car passes a point where the
-    /// reference lap gets on the throttle, stays for a moment and fades out.
+    /// reference lap gets on the throttle, stays for a moment and fades out until nothing is left.
     /// </summary>
     public sealed class ThrottleCue
     {
-        public const double Hold = 0.6; // s at full strength
-        public const double Fade = 0.3; // s
+        public const double FadeIn = 0.1;  // s
+        public const double Hold = 0.5;    // s at full strength
+        public const double FadeOut = 0.3; // s
 
         private const double MaxMove = 0.03; // of a lap between updates; further is a reset, tow or replay jump
 
@@ -24,7 +25,7 @@ namespace Telementor.Overlay
             _litAt = double.NegativeInfinity;
         }
 
-        /// <param name="points">The reference lap's <see cref="Laps.ThrottlePoints"/>.</param>
+        /// <param name="points">The reference lap's <see cref="Laps.ThrottlePoints"/>; a new array starts afresh.</param>
         /// <param name="pct">The car's LapDistPct.</param>
         /// <param name="now">Wall clock in seconds.</param>
         /// <returns>How strongly to show the sign, 0 (off) to 1.</returns>
@@ -46,14 +47,20 @@ namespace Telementor.Overlay
                     {
                         double ahead = p - _pct;
                         if (ahead <= 0) ahead += 1;
-                        if (ahead <= move) _litAt = now;
+                        if (ahead <= move) _litAt = Strength(now) > 0 ? now - FadeIn : now; // still on: no second fade-in
                     }
                 }
             }
             _pct = pct;
 
+            return Strength(now);
+        }
+
+        private double Strength(double now)
+        {
             double age = now - _litAt;
-            return age <= Hold ? 1 : Math.Max(0, 1 - (age - Hold) / Fade);
+            if (age < FadeIn) return Math.Max(0, age / FadeIn);
+            return Math.Clamp(1 - (age - FadeIn - Hold) / FadeOut, 0, 1);
         }
     }
 }

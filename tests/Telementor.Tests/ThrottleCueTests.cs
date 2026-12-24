@@ -23,11 +23,13 @@ namespace Telementor.Tests
             return lap;
         }
 
-        private static double[] Points(LapData lap) => ThrottlePoints.Find(lap, lap.Throttle);
+        private static double[] Points(LapData lap, double level) => ThrottlePoints.Find(lap, lap.Throttle, level);
 
-        private static void AssertPoints(LapData lap, params double[] expected)
+        private static void AssertPoints(LapData lap, params double[] expected) => AssertPointsAt(0.5, lap, expected);
+
+        private static void AssertPointsAt(double level, LapData lap, params double[] expected)
         {
-            var found = Points(lap);
+            var found = Points(lap, level);
             Assert.Equal(expected.Length, found.Length);
             for (int i = 0; i < expected.Length; i++) Assert.InRange(found[i], expected[i] - 0.001, expected[i] + 0.001);
         }
@@ -43,6 +45,24 @@ namespace Telementor.Tests
         [Fact]
         public void Ignores_easing_off_and_a_very_short_lift() =>
             AssertPoints(Lap((0.30, 0.35, 0.4f), (0.50, 0.501, 0)));
+
+        /// <summary>Released, then 30 % for a second, then 70 % for a second, then full throttle.</summary>
+        [Theory]
+        [InlineData(0.1, 0.15)]
+        [InlineData(0.5, 0.16)]
+        [InlineData(0.9, 0.17)]
+        [InlineData(0, 0.15)]    // out of range: 10 %
+        [InlineData(2, 0.17)]    // out of range: 95 %
+        public void Waits_for_the_chosen_level(double level, double expected) =>
+            AssertPointsAt(level, Lap((0.10, 0.15, 0), (0.15, 0.16, 0.3f), (0.16, 0.17, 0.7f)), expected);
+
+        [Fact]
+        public void Ignores_part_throttle_below_the_level()
+        {
+            var lap = Lap((0.10, 0.15, 0), (0.15, 0.20, 0.3f), (0.20, 0.25, 0));
+            AssertPointsAt(0.5, lap, 0.25);
+            AssertPointsAt(0.25, lap, 0.15, 0.25);
+        }
 
         [Fact]
         public void Finds_a_corner_that_spans_start_finish() =>
@@ -66,6 +86,8 @@ namespace Telementor.Tests
                 .ToArray();
         }
 
+        private const double Total = ThrottleCue.FadeIn + ThrottleCue.Hold + ThrottleCue.FadeOut;
+
         [Theory]
         [InlineData(0.15)]
         [InlineData(0.9999)]
@@ -75,9 +97,10 @@ namespace Telementor.Tests
             double at = point < 0.1 ? point + 1 : point;
             var lit = Drive(new ThrottleCue(), new[] { point }, at - 0.02, at + 0.02);
             Assert.InRange(lit[0].Pct, at, at + 0.0004);
-            Assert.Equal(1, lit[0].Strength);
+            Assert.InRange(lit[0].Strength, 0.01, 0.5); // fades in
+            Assert.Contains(lit, x => x.Strength == 1);
             double seconds = (lit[^1].Pct - lit[0].Pct) * 100;
-            Assert.InRange(seconds, ThrottleCue.Hold + ThrottleCue.Fade - 0.05, ThrottleCue.Hold + ThrottleCue.Fade + 0.05);
+            Assert.InRange(seconds, Total - 0.05, Total + 0.05); // then nothing at all, though the drive goes on
             Assert.InRange(lit[^1].Strength, 0, 0.1);
         }
 

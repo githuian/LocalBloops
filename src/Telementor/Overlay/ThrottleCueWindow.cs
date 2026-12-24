@@ -1,20 +1,21 @@
 using System;
-using System.Globalization;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Telementor.Laps;
 
 namespace Telementor.Overlay
 {
     /// <summary>
-    /// A big THROTTLE sign in the middle of the sim's window (or of the primary screen without one), shown as
+    /// A slim green bar low in the middle of the sim's window (or of the primary screen without one), shown as
     /// the car passes a point where the reference lap gets on the throttle. A separate click-through window,
     /// because the overlay itself can be anywhere; empty and invisible the rest of the time.
     /// </summary>
     public sealed class ThrottleCueWindow : Window
     {
         private const double MinSpeed = 5; // m/s
+        private const double Down = 2 / 3.0; // of the sim's window: below the corner exit you're looking at
         private const string SimWindowClass = "SimWinClass";
 
         private readonly AppController _controller;
@@ -38,8 +39,8 @@ namespace Telementor.Overlay
             IsHitTestVisible = false;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Width = 460;
-            Height = 140;
+            Width = 200;
+            Height = 40;
             Content = new Sign(controller);
 
             // The sim's window can move, change size or come and go.
@@ -101,14 +102,14 @@ namespace Telementor.Overlay
             if (_hwnd == IntPtr.Zero || !IsVisible || !NativeMethods.GetWindowRect(_hwnd, out var own)) return;
 
             var screen = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? default;
-            double x = screen.Left + screen.Width / 2.0, y = screen.Top + screen.Height / 2.0;
+            double x = screen.Left + screen.Width / 2.0, y = screen.Top + screen.Height * Down;
             IntPtr sim = NativeMethods.FindWindowW(SimWindowClass, null);
             if (sim != IntPtr.Zero && NativeMethods.GetWindowRect(sim, out var r)
                 && r.Left > -30000 // where Windows keeps minimized windows
                 && r.Right - r.Left > 300 && r.Bottom - r.Top > 200)
             {
                 x = (r.Left + r.Right) / 2.0;
-                y = (r.Top + r.Bottom) / 2.0;
+                y = r.Top + (r.Bottom - r.Top) * Down;
             }
 
             int left = (int)Math.Round(x - (own.Right - own.Left) / 2.0), top = (int)Math.Round(y - (own.Bottom - own.Top) / 2.0);
@@ -119,19 +120,17 @@ namespace Telementor.Overlay
 
         private sealed class Sign : FrameworkElement
         {
-            private static readonly Typeface Face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-            private static readonly Brush Fill = new SolidColorBrush(Color.FromArgb(0xE6, 0x12, 0xA8, 0x3C));
-            private static readonly Pen Edge = new Pen(Brushes.White, 5);
+            private const double BarWidth = 160, BarHeight = 10;
+            private static readonly Brush Fill = new SolidColorBrush(Color.FromArgb(0x99, 0x2E, 0xD6, 0x5A)); // 60%
 
             private readonly AppController _controller;
             private readonly ThrottleCue _cue = new ThrottleCue();
+            private ReferenceLap? _pointsOf;
+            private int _pointsAt;
+            private double[] _points = Array.Empty<double>();
             private double _strength;
 
-            static Sign()
-            {
-                Fill.Freeze();
-                Edge.Freeze();
-            }
+            static Sign() => Fill.Freeze();
 
             public Sign(AppController controller)
             {
@@ -145,11 +144,14 @@ namespace Telementor.Overlay
                 if (!IsVisible)
                 {
                     _cue.Reset();
+                    SetStrength(0); // so an old sign isn't there when the window comes back
                     return;
                 }
-                double strength = CueStrength();
-                // While unlocked, a faint sign shows where it will be, e.g. to pin it in VR.
-                if (_controller.OverlayUnlocked) strength = Math.Max(strength, 0.45);
+                SetStrength(CueStrength());
+            }
+
+            private void SetStrength(double strength)
+            {
                 if (strength == _strength) return; // nearly always: nothing to redraw
                 _strength = strength;
                 InvalidateVisual();
@@ -163,20 +165,27 @@ namespace Telementor.Overlay
                 if (!st.Connected || !st.HasFrame || st.Reference == null || !f.IsOnTrack || f.OnPitRoad || f.Speed < MinSpeed)
                 {
                     _cue.Reset();
-                    return 0;
+                    // While unlocked and not driving, a faint sign shows where it will be, e.g. to pin it in VR.
+                    bool driving = st.Connected && st.HasFrame && f.IsOnTrack && f.Speed >= MinSpeed;
+                    return _controller.OverlayUnlocked && !driving ? 0.45 : 0;
                 }
-                return _cue.Update(st.Reference.ThrottlePoints, f.LapDistPct, now);
+
+                int percent = _controller.Settings.ThrottleCuePercent;
+                if (st.Reference != _pointsOf || percent != _pointsAt)
+                {
+                    _points = ThrottlePoints.Find(st.Reference.Lap, st.Reference.Throttle, percent / 100.0);
+                    _pointsOf = st.Reference;
+                    _pointsAt = percent;
+                }
+                return _cue.Update(_points, f.LapDistPct, now);
             }
 
             protected override void OnRender(DrawingContext dc)
             {
                 if (_strength <= 0) return;
-                var r = new Rect(4, 4, Math.Max(1, ActualWidth - 8), Math.Max(1, ActualHeight - 8));
-                var text = new FormattedText("THROTTLE", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 76,
-                    Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                var r = new Rect((ActualWidth - BarWidth) / 2, (ActualHeight - BarHeight) / 2, BarWidth, BarHeight);
                 dc.PushOpacity(_strength);
-                dc.DrawRoundedRectangle(Fill, Edge, r, 22, 22);
-                dc.DrawText(text, new Point(r.Left + (r.Width - text.Width) / 2, r.Top + (r.Height - text.Height) / 2));
+                dc.DrawRoundedRectangle(Fill, null, r, BarHeight / 2, BarHeight / 2);
                 dc.Pop();
             }
         }

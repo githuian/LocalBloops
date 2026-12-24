@@ -7,18 +7,20 @@ namespace Telementor.Laps
     public static class ThrottlePoints
     {
         private const float Off = 0.05f;      // at or below this the pedal counts as released
-        private const float On = 0.2f;        // it has to get at least this far to count as throttle
         private const double MinOff = 0.2;    // s released before it
         private const double MinOn = 0.4;     // s; anything shorter is a tap or a downshift blip
 
         /// <summary>
-        /// LapDistPct (0..1, ascending) of every point where the throttle goes from released to on and stays on
-        /// for a moment. Easing off without releasing the pedal doesn't count. The lap is treated as a loop, so
-        /// a corner at start/finish works like any other.
+        /// LapDistPct (0..1, ascending) of every point where the throttle, after being released, first reaches
+        /// the level and the pedal stays on for a moment. Easing off without releasing the pedal doesn't count,
+        /// nor does part throttle below the level. The lap is treated as a loop, so a corner at start/finish
+        /// works like any other.
         /// </summary>
         /// <param name="throttle">The lap's throttle, normally without downshift blips (see <see cref="BlipFilter"/>).</param>
-        public static double[] Find(LapData lap, float[] throttle)
+        /// <param name="level">How far the pedal has to go, 0..1; kept within 0.1 to 0.95.</param>
+        public static double[] Find(LapData lap, float[] throttle, double level)
         {
+            float reach = (float)Math.Clamp(level, 0.1, 0.95);
             int n = throttle.Length;
 
             // Begin where a released stretch begins, so that no stretch is cut in two.
@@ -41,29 +43,28 @@ namespace Telementor.Laps
                     continue;
                 }
 
-                int first = bin;
+                int reached = -1;
                 double on = 0;
-                float most = 0;
                 for (; k < n && throttle[bin = (start + k) % n] > Off; k++)
                 {
                     on += Seconds(bin);
-                    most = Math.Max(most, throttle[bin]);
+                    if (reached < 0 && throttle[bin] >= reach) reached = bin;
                 }
-                if (on < MinOn || most < On) continue; // a tap: still waiting for the real thing
+                if (on < MinOn || reached < 0) continue; // a tap or too little: still waiting for the real thing
 
-                if (off >= MinOff) points.Add(Crossing(throttle, first));
+                if (off >= MinOff) points.Add(Crossing(throttle, reached, reach));
                 off = 0;
             }
             points.Sort();
             return points.ToArray();
         }
 
-        /// <summary>Where between the bin before and this one the throttle passes <see cref="Off"/>.</summary>
-        private static double Crossing(float[] throttle, int bin)
+        /// <summary>Where between the bin before and this one the throttle passes the level.</summary>
+        private static double Crossing(float[] throttle, int bin, float level)
         {
             int n = throttle.Length;
             float before = throttle[(bin + n - 1) % n], after = throttle[bin];
-            double pct = (bin - 1 + (Off - before) / (double)(after - before)) / n;
+            double pct = (bin - 1 + (level - before) / (double)(after - before)) / n;
             return pct < 0 ? pct + 1 : pct;
         }
     }

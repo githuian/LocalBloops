@@ -30,16 +30,12 @@ namespace Telementor
             Label = label;
             AutoPicked = autoPicked;
             Throttle = BlipFilter.WithoutBlips(lap);
-            ThrottlePoints = Laps.ThrottlePoints.Find(lap, Throttle);
         }
 
         public LapData Lap { get; }
 
         /// <summary>The lap's throttle as drawn: without downshift blips.</summary>
         public float[] Throttle { get; }
-
-        /// <summary>LapDistPct of every point where the lap gets back on the throttle.</summary>
-        public double[] ThrottlePoints { get; }
 
         public ReferenceKind Kind { get; }
         public string Label { get; }
@@ -339,6 +335,13 @@ namespace Telementor
             Settings.ShowThrottleCue = show;
             Settings.Save();
             RefreshThrottleCue();
+        }
+
+        /// <summary>The sign picks the new level up by itself.</summary>
+        public void SetThrottleCuePercent(int percent)
+        {
+            Settings.ThrottleCuePercent = percent;
+            Settings.Save();
         }
 
         /// <summary>
