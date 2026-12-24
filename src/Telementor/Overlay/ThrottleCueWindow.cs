@@ -8,7 +8,7 @@ using Telementor.Laps;
 namespace Telementor.Overlay
 {
     /// <summary>
-    /// A slim green bar low in the middle of the sim's window (or of the primary screen without one), shown as
+    /// A green bar low in the middle of the sim's window (or of the primary screen without one), shown as
     /// the car passes a point where the reference lap gets on the throttle. A separate click-through window,
     /// because the overlay itself can be anywhere; empty and invisible the rest of the time.
     /// </summary>
@@ -39,8 +39,8 @@ namespace Telementor.Overlay
             IsHitTestVisible = false;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Width = 200;
-            Height = 40;
+            Width = 360;
+            Height = 60;
             Content = new Sign(controller);
 
             // The sim's window can move, change size or come and go.
@@ -120,7 +120,7 @@ namespace Telementor.Overlay
 
         private sealed class Sign : FrameworkElement
         {
-            private const double BarWidth = 160, BarHeight = 10;
+            private const double BarWidth = 320, BarHeight = 20;
             private static readonly Brush Fill = new SolidColorBrush(Color.FromArgb(0x99, 0x2E, 0xD6, 0x5A)); // 60%
 
             private readonly AppController _controller;
