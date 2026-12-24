@@ -192,7 +192,7 @@ namespace Telementor.Telemetry
             }
         }
 
-        // ---- where the car is, for the line radar ----
+        // ---- where the car is, for the reference line ----
 
         private const double Lat0 = 42, Lon0 = -2;
         private static readonly (double X, double Y)[] Centre = BuildCentre(); // every metre

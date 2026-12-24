@@ -78,10 +78,10 @@ namespace Telementor
         public int ThrottleCuePercent { get; set; } = 50;
 
         /// <summary>Show how far left or right of the reference line the car is.</summary>
-        public bool ShowLineRadar { get; set; }
+        public bool ShowReferenceLine { get; set; }
 
-        /// <summary>Where the user put the line radar, in screen pixels; null for its default place.</summary>
-        public OverlayBounds? LineRadarBounds { get; set; }
+        /// <summary>Where the user put the reference line, in screen pixels; null for its default place.</summary>
+        public OverlayBounds? ReferenceLineBounds { get; set; }
 
         public double MetersBehind { get; set; } = 150;
         public double MetersAhead { get; set; } = 500;

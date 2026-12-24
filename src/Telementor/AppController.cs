@@ -74,7 +74,7 @@ namespace Telementor
         public LiveLap? Live { get; }
         public ReferenceLap? Reference { get; }
         public double TrackLengthMeters { get; }
-        /// <summary>Null when unknown, and while the radar is turned off.</summary>
+        /// <summary>Null when unknown, and while the reference line is turned off.</summary>
         public LinePosition? LinePosition { get; }
     }
 
@@ -113,7 +113,7 @@ namespace Telementor
         /// <summary>Belongs to the overlay: replaced with it and on screen only while it is. Null while turned off.</summary>
         private ThrottleCueWindow? _throttleCue;
         /// <summary>Same as the throttle sign.</summary>
-        private LineRadarWindow? _lineRadar;
+        private ReferenceLineWindow? _referenceLine;
         private TrayIcon? _tray;
         private bool _disposed;
         private UpdateInfo? _update;
@@ -319,7 +319,7 @@ namespace Telementor
             };
             _overlay = overlay;
             CloseThrottleCue(); // belonged to the previous overlay
-            CloseLineRadar();
+            CloseReferenceLine();
             overlay.Show(); // creates the HWND (hotkeys need it) before possibly hiding
             RefreshOverlayVisibility();
         }
@@ -330,23 +330,23 @@ namespace Telementor
             _throttleCue = null;
         }
 
-        private void CloseLineRadar()
+        private void CloseReferenceLine()
         {
-            _lineRadar?.Close();
-            _lineRadar = null;
+            _referenceLine?.Close();
+            _referenceLine = null;
         }
 
-        private void RefreshLineRadar()
+        private void RefreshReferenceLine()
         {
             if (_disposed || _overlay == null) return;
-            if (!Settings.ShowLineRadar)
+            if (!Settings.ShowReferenceLine)
             {
-                CloseLineRadar();
+                CloseReferenceLine();
                 return;
             }
-            if (_overlay.IsVisible) _lineRadar ??= new LineRadarWindow(this, _overlay);
-            _lineRadar?.SetUnlocked(_overlay.IsUnlocked);
-            _lineRadar?.SetShown(_overlay.IsVisible);
+            if (_overlay.IsVisible) _referenceLine ??= new ReferenceLineWindow(this, _overlay);
+            _referenceLine?.SetUnlocked(_overlay.IsUnlocked);
+            _referenceLine?.SetShown(_overlay.IsVisible);
         }
 
         private void RefreshThrottleCue()
@@ -385,7 +385,7 @@ namespace Telementor
             if (o == null) return;
             o.SetShown(!Settings.OverlayHidden && (_connected || o.IsUnlocked || Settings.ShowOutsideSession));
             RefreshThrottleCue();
-            RefreshLineRadar();
+            RefreshReferenceLine();
         }
 
         public void SetShowOutsideSession(bool show)
@@ -837,7 +837,7 @@ namespace Telementor
             lock (_recorderLock)
             {
                 _recorder.Add(f);
-                _line.Add(f, Settings.ShowLineRadar ? _reference?.Line : null);
+                _line.Add(f, Settings.ShowReferenceLine ? _reference?.Line : null);
             }
             lock (_frameLock) _frames.Add(f, now);
             FollowTires(f, now);
@@ -1138,14 +1138,14 @@ namespace Telementor
             Settings.Save();
             _overlay?.ApplyPinnableStyle();
             _throttleCue?.ApplyPinnableStyle();
-            _lineRadar?.ApplyPinnableStyle();
+            _referenceLine?.ApplyPinnableStyle();
         }
 
-        public void SetShowLineRadar(bool show)
+        public void SetShowReferenceLine(bool show)
         {
-            Settings.ShowLineRadar = show;
+            Settings.ShowReferenceLine = show;
             Settings.Save();
-            RefreshLineRadar();
+            RefreshReferenceLine();
         }
 
         public void SetFillReferenceTraces(bool fill)
@@ -1225,7 +1225,7 @@ namespace Telementor
         public void OnTrayStateChanged()
         {
             RefreshThrottleCue(); // unlocking can show the overlay by itself
-            RefreshLineRadar();
+            RefreshReferenceLine();
             _tray?.Refresh();
         }
 
@@ -1245,7 +1245,7 @@ namespace Telementor
             _demo.Dispose();
             _live.Dispose();
             CloseThrottleCue();
-            CloseLineRadar();
+            CloseReferenceLine();
             _overlay?.Close(); // saves a move that's still pending
             _tray?.Dispose();
             Settings.Save();
