@@ -80,6 +80,9 @@ namespace Telementor
         /// <summary>Show how far left or right of the reference line the car is.</summary>
         public bool ShowLineRadar { get; set; }
 
+        /// <summary>Where the user put the line radar, in screen pixels; null for its default place.</summary>
+        public OverlayBounds? LineRadarBounds { get; set; }
+
         public double MetersBehind { get; set; } = 150;
         public double MetersAhead { get; set; } = 500;
         public bool OverlayHidden { get; set; }
