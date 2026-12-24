@@ -38,6 +38,21 @@ jobs:
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
           if ($version) { ./installer/build-installer.ps1 -Version $version } else { ./installer/build-installer.ps1 }
 
+      - name: Start the app in demo mode
+        shell: pwsh
+        run: |
+          $log = "$env:LOCALAPPDATA\Telementor\log.txt"
+          if (Test-Path $log) { Remove-Item $log }
+          $app = Start-Process artifacts/publish/Telementor.exe -ArgumentList '--demo' -PassThru
+          Start-Sleep -Seconds 12
+          $app.Refresh()
+          $stopped = $app.HasExited
+          if (-not $stopped) { Stop-Process -Id $app.Id; $app.WaitForExit() }
+          Get-Content $log
+          if ($stopped) { throw "Telementor closed by itself (exit code $($app.ExitCode))" }
+          if (Select-String -Path $log -SimpleMatch '[ERROR]') { throw 'Telementor logged an error' }
+          if (-not (Select-String -Path $log -SimpleMatch "Session: car")) { throw 'The demo session did not start' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: Telementor-Setup

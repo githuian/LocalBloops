@@ -260,7 +260,7 @@ namespace Telementor
         /// <summary>The app's icon, in the size the notification area uses at this display scale.</summary>
         private static SD.Icon LoadIcon()
         {
-            var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Telementor.ico"));
+            var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Telementor;component/Assets/Telementor.ico"));
             using var stream = resource.Stream;
             return new SD.Icon(stream, WF.SystemInformation.SmallIconSize);
         }

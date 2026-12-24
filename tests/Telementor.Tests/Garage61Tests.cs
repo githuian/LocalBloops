@@ -272,7 +272,7 @@ namespace Telementor.Tests
             var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
             {
-                var ui = Dispatcher.CurrentDispatcher;
+                var ui = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }.Dispatcher;
                 System.Windows.Forms.WindowsFormsSynchronizationContext.AutoInstall = false;
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(ui));
                 ui.BeginInvoke(new Action(async () =>
