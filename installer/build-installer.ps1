@@ -1,9 +1,9 @@
-# Publishes LocalBloops as a self-contained win-x64 app and builds the Inno Setup installer.
-# Output: artifacts\LocalBloops-Setup-<version>.exe
+# Publishes Telementor as a self-contained win-x64 app and builds the Inno Setup installer.
+# Output: artifacts\Telementor-Setup-<version>.exe
 #
 #   powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 [-Version 0.1.0]
 #
-# The version defaults to <Version> in LocalBloops.csproj. Needs the .NET 8 SDK and Inno Setup 6.
+# The version defaults to <Version> in Telementor.csproj. Needs the .NET 8 SDK and Inno Setup 6.
 param(
     [string]$Version,
     [string]$Iscc
@@ -11,7 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$project = Join-Path $root 'src\LocalBloops\LocalBloops.csproj'
+$project = Join-Path $root 'src\Telementor\Telementor.csproj'
 $artifacts = Join-Path $root 'artifacts'
 $publishDir = Join-Path $artifacts 'publish'
 
@@ -32,15 +32,15 @@ if (-not $Iscc) {
     if (-not $Iscc) { throw 'Inno Setup 6 (ISCC.exe) not found; install it or pass -Iscc.' }
 }
 
-Write-Host "Building LocalBloops $Version"
+Write-Host "Building Telementor $Version"
 if (Test-Path $publishDir) { Remove-Item -Recurse -Force $publishDir }
 
 dotnet publish $project -c Release -r win-x64 --self-contained true `
     -p:Version=$Version -p:DebugType=none -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 
-& $Iscc "/DAppVersion=$Version" "/DPublishDir=$publishDir" "/DOutputDir=$artifacts" (Join-Path $PSScriptRoot 'LocalBloops.iss')
+& $Iscc "/DAppVersion=$Version" "/DPublishDir=$publishDir" "/DOutputDir=$artifacts" (Join-Path $PSScriptRoot 'Telementor.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 
-$setup = Join-Path $artifacts "LocalBloops-Setup-$Version.exe"
+$setup = Join-Path $artifacts "Telementor-Setup-$Version.exe"
 Write-Host "Installer: $setup"

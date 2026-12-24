@@ -36,16 +36,16 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LocalBloops-Setup
-          path: artifacts/LocalBloops-Setup-*.exe
+          name: Telementor-Setup
+          path: artifacts/Telementor-Setup-*.exe
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/LocalBloops-Setup-*.exe
+          files: artifacts/Telementor-Setup-*.exe
           generate_release_notes: true
           body: |
-            **Download the `LocalBloops-Setup-….exe` file below and run it.** It installs for your Windows user (no admin needed) and bundles .NET, so nothing else is required.
+            **Download the `Telementor-Setup-….exe` file below and run it.** It installs for your Windows user (no admin needed) and bundles .NET, so nothing else is required.
 
             Windows may show a SmartScreen warning because the installer isn't code-signed: choose *More info → Run anyway*.

@@ -1,4 +1,4 @@
-# Regenerates src\LocalBloops\Assets\Garage61Map.json: iRacing TrackID/CarID -> Garage 61 track/car ID,
+# Regenerates src\Telementor\Assets\Garage61Map.json: iRacing TrackID/CarID -> Garage 61 track/car ID,
 # used by the tray's "Search Garage 61 for this track/car". Run it at build time only. The app itself
 # never calls Garage 61; it just ships this table.
 #
@@ -13,7 +13,7 @@ $token = $env:GARAGE61_TOKEN
 if (-not $token) { throw 'Set $env:GARAGE61_TOKEN to a Garage 61 personal access token first.' }
 
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root 'src\LocalBloops\Assets\Garage61Map.json'
+$out = Join-Path $root 'src\Telementor\Assets\Garage61Map.json'
 $headers = @{ Authorization = "Bearer $token" }
 
 function Get-Garage61List([string]$path) {

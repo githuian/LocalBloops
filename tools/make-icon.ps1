@@ -1,4 +1,4 @@
-# Generates src\LocalBloops\Assets\LocalBloops.ico from the same design as the tray icon (dark disc,
+# Generates src\Telementor\Assets\Telementor.ico from the same design as the tray icon (dark disc,
 # green/red delta bars, white centre line), drawn natively at each size so small sizes stay crisp.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\make-icon.ps1
@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root 'src\LocalBloops\Assets\LocalBloops.ico'
+$out = Join-Path $root 'src\Telementor\Assets\Telementor.ico'
 New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
 
 $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
