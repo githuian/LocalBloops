@@ -148,7 +148,8 @@ namespace Telementor.Overlay
 
         /// <summary>
         /// The reference's line from above, true to scale, with its direction of travel up: green where it's on
-        /// the throttle, red where it brakes, grey where it coasts. The white arrow is the car.
+        /// the throttle, red where it brakes, grey where it coasts. The bottom edge is
+        /// where the car is now. The car isn't drawn; how far off the line it is, is written below.
         /// </summary>
         private sealed class View : FrameworkElement
         {
@@ -167,8 +168,6 @@ namespace Telementor.Overlay
             private static readonly Pen OnThrottle = Line(Fill(0xFF, 0x2E, 0xE0, 0x5A), 4);
             private static readonly Pen OnBrake = Line(Fill(0xFF, 0xFF, 0x45, 0x45), 4);
             private static readonly Pen Coasting = Line(Fill(0xFF, 0xB8, 0xBC, 0xC4), 4);
-            private static readonly Pen Driven = Line(Fill(0x50, 0xB8, 0xBC, 0xC4), 4);
-            private static readonly Pen CarEdge = Line(Fill(0xFF, 0x10, 0x12, 0x16), 1.5);
             private static readonly Pen UnlockedEdge = Line(Orange, 2);
 
             private readonly AppController _controller;
@@ -202,7 +201,6 @@ namespace Telementor.Overlay
                 if (!driving) note = "";
                 else if (st.Reference == null) note = "no reference";
                 else if (st.Reference.Line == null) note = "this reference has no position data";
-                else if (st.LinePosition is not { Settled: true }) note = "finding your position…";
                 // Out of the way when there's nothing to show; a reason why is only for when there's time to read it.
                 bool quiet = !driving || ((st.Reference?.Line == null) && st.Frame.Speed > Slow);
                 if (quiet && !unlocked) return;
@@ -225,31 +223,28 @@ namespace Telementor.Overlay
             {
                 var reference = st.Reference!;
                 var line = reference.Line!;
-                var position = st.LinePosition!;
                 double labelH = Math.Clamp(r.Height * 0.12, 18, 36);
                 var view = new Rect(r.Left, r.Top, r.Width, r.Height - labelH);
-                double cx = view.Left + view.Width / 2, cy = view.Top + view.Height * 0.84;
+                double cx = view.Left + view.Width / 2, cy = view.Bottom;
                 double ahead = Math.Clamp(st.Frame.Speed * SecondsAhead, MinAhead, MaxAhead);
                 double scale = (cy - view.Top) / ahead;
                 dc.PushClip(new RectangleGeometry(view));
 
-                // The line as seen from the reference's own position at this point of the lap, moved to the side
-                // by how far off it the car is. One stroke for as long as the colour stays the same.
+                // Straight up is where the reference was heading here. One stroke for as long as the colour stays the same.
                 double pct = st.Frame.LapDistPct;
                 var here = line.At(pct);
                 Pen? pen = null;
                 _points.Clear();
                 // Points at fixed places on the track, so the colours don't jitter as the car moves.
-                double start = -Math.Ceiling((view.Bottom - cy) / scale / Step) * Step - pct * st.TrackLengthMeters % Step;
+                double start = -Step - pct * st.TrackLengthMeters % Step;
                 for (double d = start; d <= ahead + Step; d += Step)
                 {
                     double at = pct + d / st.TrackLengthMeters;
                     var p = line.At(at);
                     double dx = p.X - here.X, dy = p.Y - here.Y;
                     double right = dx * here.DirY - dy * here.DirX, forward = dx * here.DirX + dy * here.DirY;
-                    _points.Add(new Point(cx + (right - position.Right) * scale, cy - forward * scale));
-                    var next = d < 0 ? Driven
-                        : LapData.Sample(reference.Lap.Brake, at) > PedalOn ? OnBrake
+                    _points.Add(new Point(cx + right * scale, cy - forward * scale));
+                    var next = LapData.Sample(reference.Lap.Brake, at) > PedalOn ? OnBrake
                         : LapData.Sample(reference.Throttle, at) > PedalOn ? OnThrottle : Coasting;
                     if (next == pen) continue;
                     if (pen != null) DrawStroke(dc, pen);
@@ -257,21 +252,9 @@ namespace Telementor.Overlay
                 }
                 if (pen != null) DrawStroke(dc, pen);
 
-                // An arrow of a fixed size, since the car itself would be tiny when zoomed out.
-                var arrow = new StreamGeometry();
-                using (var ctx = arrow.Open())
-                {
-                    ctx.BeginFigure(new Point(cx, cy - 11), true, true);
-                    ctx.LineTo(new Point(cx + 8, cy + 9), true, true);
-                    ctx.LineTo(new Point(cx, cy + 4), true, true);
-                    ctx.LineTo(new Point(cx - 8, cy + 9), true, true);
-                }
-                arrow.Freeze();
-                dc.PushTransform(new RotateTransform(-position.Heading * 180 / Math.PI, cx, cy));
-                dc.DrawGeometry(White, CarEdge, arrow);
-                dc.Pop();
                 dc.Pop();
 
+                if (st.LinePosition is not { Settled: true } position) return; // takes a while to work out
                 double off = Math.Round(Math.Abs(position.Right), 1);
                 string text = off < 0.3 ? "on the line"
                     : off.ToString("0.0", CultureInfo.InvariantCulture) + (position.Right > 0 ? " m right" : " m left");
