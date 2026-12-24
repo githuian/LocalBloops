@@ -12,7 +12,6 @@ namespace Telementor
         private readonly AppController _controller;
         private readonly WF.NotifyIcon _icon;
         private readonly SD.Icon _iconImage;
-        private readonly IntPtr _hIcon;
         private readonly WF.ToolStripMenuItem _status;
         private readonly WF.ToolStripMenuItem _track;
         private readonly WF.ToolStripMenuItem _car;
@@ -115,7 +114,7 @@ namespace Telementor
             menu.Items.Add(new WF.ToolStripMenuItem("Exit", null, (_, _) => _controller.Exit()));
             menu.Opening += (_, _) => Refresh();
 
-            (_iconImage, _hIcon) = CreateIcon();
+            _iconImage = LoadIcon();
             _icon = new WF.NotifyIcon
             {
                 Icon = _iconImage,
@@ -203,7 +202,6 @@ namespace Telementor
             _icon.ContextMenuStrip?.Dispose();
             _icon.Dispose();
             _iconImage.Dispose();
-            NativeMethods.DestroyIcon(_hIcon);
         }
 
         private static string Truncate(string s, int max) => s.Length <= max ? s : s.Substring(0, max - 1) + "…";
@@ -211,25 +209,12 @@ namespace Telementor
         /// <summary>"&" would become a mnemonic underline in menu text, so double it.</summary>
         private static string MenuText(string s) => s.Replace("&", "&&");
 
-        /// <summary>A small drawn icon so we don't need to ship a resource.</summary>
-        private static (SD.Icon, IntPtr) CreateIcon()
+        /// <summary>The app's icon, in the size the notification area uses at this display scale.</summary>
+        private static SD.Icon LoadIcon()
         {
-            using var bmp = new SD.Bitmap(32, 32);
-            using (var g = SD.Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
-                g.Clear(SD.Color.Transparent);
-                using var bg = new SD.SolidBrush(SD.Color.FromArgb(255, 24, 26, 32));
-                g.FillEllipse(bg, 1, 1, 30, 30);
-                using var green = new SD.SolidBrush(SD.Color.FromArgb(255, 46, 204, 85));
-                g.FillRectangle(green, 6, 13, 10, 6);
-                using var red = new SD.SolidBrush(SD.Color.FromArgb(255, 232, 58, 58));
-                g.FillRectangle(red, 16, 13, 10, 6);
-                using var pen = new SD.Pen(SD.Color.White, 2);
-                g.DrawLine(pen, 16, 8, 16, 24);
-            }
-            IntPtr h = bmp.GetHicon();
-            return (SD.Icon.FromHandle(h), h);
+            var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Telementor.ico"));
+            using var stream = resource.Stream;
+            return new SD.Icon(stream, WF.SystemInformation.SmallIconSize);
         }
     }
 }
