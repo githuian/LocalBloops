@@ -13,8 +13,8 @@ namespace Telementor.Garage61
 {
     /// <summary>
     /// Finds the fastest lap a teammate drove this season with the session's track, layout, car and setup type
-    /// (open or fixed), and downloads its telemetry. There's no fallback to other seasons or setup types: a lap
-    /// that can't be compared fairly is worse than none.
+    /// (open or fixed), on the same kind of tires (dry or wet), and downloads its telemetry. There's no fallback to
+    /// other seasons, setup types or tires: a lap that can't be compared fairly is worse than none.
     /// </summary>
     public static class TeamLaps
     {
@@ -35,26 +35,33 @@ namespace Telementor.Garage61
             public int Usable { get; }
         }
 
+        /// <param name="now">The tires fitted now; Unknown for any.</param>
         /// <param name="folder">Where downloads are kept and reused.</param>
         public static async Task<Result> FindFastestAsync(Garage61Client client, SessionInfo session, G61Team team,
-            long track, long car, string folder, CancellationToken cancel)
+            long track, long car, TireType now, string folder, CancellationToken cancel)
         {
             bool fixedSetup = session.FixedSetup ?? throw new Garage61Exception(
                 "iRacing hasn't said whether this session has a fixed or open setup, so there's no fair lap to pick.");
             string setup = SetupName(fixedSetup);
             string? me = client.Account?.Id;
 
-            var laps = await client.FindTeamLapsAsync(track, car, team.Slug, fixedSetup, cancel).ConfigureAwait(false);
+            var laps = await client.FindTeamLapsAsync(track, car, team.Slug, fixedSetup, now == TireType.Wet, cancel).ConfigureAwait(false);
             var others = laps.Where(l => string.IsNullOrEmpty(me) || l.Driver?.Id != me).ToList();
-            var usable = others.Where(l => l.IsUsable).OrderBy(l => l.LapTime).ToList();
-            Log.Info($"Garage 61 team '{team.Slug}': {laps.Count} lap(s) for track {track}, car {car}, {setup} setup this season; {usable.Count} usable");
+            var usable = others.Where(l => l.IsUsable && Tires.Match(session.TiresOf(l.TireCompound), now))
+                // On wet tires, laps with unknown tires go last.
+                .OrderBy(l => now == TireType.Wet && session.TiresOf(l.TireCompound) != now).ThenBy(l => l.LapTime).ToList();
+            int drivers = usable.Select(l => l.Driver?.Id).Distinct().Count();
+            string onTires = now == TireType.Unknown ? "" : now == TireType.Wet ? " on wet tires" : " on dry tires";
+            Log.Info($"Garage 61 team '{team.Slug}': {laps.Count} lap(s) for track {track}, car {car}, {setup} setup this season; "
+                + $"{usable.Count} usable{onTires}. Compounds: "
+                + string.Join(", ", laps.GroupBy(l => l.TireCompound).Select(g => $"{g.Key?.ToString(CultureInfo.InvariantCulture) ?? "?"} x{g.Count()}")));
 
             if (usable.Count == 0)
             {
                 string combo = $"{session.Describe()} with {(fixedSetup ? "a fixed" : "an open")} setup";
                 throw new Garage61Exception(others.Count == 0
-                    ? $"Nobody else in {team.Name} has a lap this season for {combo}."
-                    : $"{team.Name} has laps this season for {combo}, but none is clean with telemetry you can see.");
+                    ? $"Nobody else in {team.Name} has a lap this season for {combo}{(now == TireType.Wet ? onTires : "")}."
+                    : $"{team.Name} has laps this season for {combo}, but none{onTires} is clean with telemetry you can see.");
             }
 
             string problem = "";
@@ -63,10 +70,11 @@ namespace Telementor.Garage61
                 try
                 {
                     var loaded = await LoadAsync(client, lap, folder, cancel).ConfigureAwait(false);
+                    loaded.Lap.Tires = session.TiresOf(lap.TireCompound);
                     double want = session.TrackLengthMeters, got = loaded.Lap.TrackLengthMeters;
                     if (want > 0 && Math.Abs(got - want) / want > 0.03)
                         throw new InvalidDataException($"The lap's track is {got / 1000:0.00} km long, the session's {want / 1000:0.00} km.");
-                    return new Result(lap, loaded, usable.Count);
+                    return new Result(lap, loaded, drivers);
                 }
                 catch (Exception ex) when (ex is Garage61Exception || ex is InvalidDataException || ex is IOException || ex is UnauthorizedAccessException)
                 {
@@ -77,7 +85,6 @@ namespace Telementor.Garage61
             }
             throw new Garage61Exception($"Found {team.Name} laps, but couldn't use any of the fastest. {problem}");
         }
-
         public static string SetupName(bool fixedSetup) => fixedSetup ? "fixed" : "open";
 
         /// <summary>The lap from an earlier download, or freshly downloaded.</summary>

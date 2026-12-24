@@ -32,7 +32,7 @@ namespace Telementor.Tests
         private static SessionInfo Session(string? fixedSetup, string length = "3.00 km") => SessionInfo.Parse(
             "---\nWeekendInfo:\n TrackName: test\n TrackID: 55\n TrackLength: " + length + "\n TrackDisplayName: Test Ring\n TrackConfigName: GP\n"
             + " WeekendOptions:\n  NumStarters: 0\n" + (fixedSetup != null ? "  IsFixedSetup: " + fixedSetup + "\n" : "")
-            + "DriverInfo:\n DriverCarIdx: 0\n Drivers:\n - CarIdx: 0\n   CarPath: testcar\n   CarID: 77\n   CarScreenName: Test Car\n...\n");
+            + "DriverInfo:\n DriverCarIdx: 0\n DriverTires:\n - TireIndex: 0\n   TireCompoundType: \"Hard\"\n - TireIndex: 1\n   TireCompoundType: \"Wet\"\n Drivers:\n - CarIdx: 0\n   CarPath: testcar\n   CarID: 77\n   CarScreenName: Test Car\n...\n");
 
         private async Task<Garage61Client> LoggedInAsync()
         {
@@ -41,8 +41,8 @@ namespace Telementor.Tests
             return client;
         }
 
-        private Task<TeamLaps.Result> FindAsync(Garage61Client client, SessionInfo session) =>
-            TeamLaps.FindFastestAsync(client, session, _team, 396, 8, LapsFolder, CancellationToken.None);
+        private Task<TeamLaps.Result> FindAsync(Garage61Client client, SessionInfo session, TireType now = TireType.Unknown) =>
+            TeamLaps.FindFastestAsync(client, session, _team, 396, 8, now, LapsFolder, CancellationToken.None);
 
         [Theory]
         [InlineData("1", true)]
@@ -186,6 +186,141 @@ namespace Telementor.Tests
         }
 
         [Fact]
+        public async Task Searches_for_laps_on_the_same_tires()
+        {
+            _site.LapsBySetup["1"].AddRange(new[]
+            {
+                FakeGarage61.Lap("dry", 50, "A", wetness: 0, compound: 0),
+                FakeGarage61.Lap("damp", 55, "A", wetness: 20, compound: 0),
+                FakeGarage61.Lap("wet", 60, "A", wetness: 80, compound: 1),
+            });
+            foreach (var (id, time) in new[] { ("dry", 50.0), ("damp", 55.0), ("wet", 60.0) }) _site.Csvs[id] = FakeGarage61.Csv(time);
+            var client = await LoggedInAsync();
+
+            var found = await FindAsync(client, Session("0"), TireType.Wet);
+            Assert.Equal("wet", found.Lap.Id);
+            Assert.Equal(TireType.Wet, found.Loaded.Lap.Tires);
+            Assert.Contains("group=none", _site.Requests.Last(r => r.StartsWith("/api/v1/laps?", StringComparison.Ordinal)));
+            Assert.Equal("dry", (await FindAsync(client, Session("0"), TireType.Dry)).Lap.Id);
+
+            _site.LapsBySetup["1"].RemoveAt(2);
+            var ex = await Assert.ThrowsAsync<Garage61Exception>(() => FindAsync(client, Session("0"), TireType.Wet));
+            Assert.Contains("on wet tires", ex.Message);
+        }
+
+        [Fact]
+        public async Task Picks_downloaded_laps_by_the_tires_Garage_61_has_for_them()
+        {
+            Directory.CreateDirectory(LapsFolder);
+            string Export(string id, string time, double seconds)
+            {
+                string path = Path.Combine(LapsFolder, $"Garage 61 - A - Test Car - Test Ring (GP) - {time} - {id}.csv");
+                File.WriteAllText(path, FakeGarage61.Csv(seconds));
+                return path;
+            }
+            Export("DRY", "00.50.000", 50);
+            string wetFile = Export("WET (1)", "01.00.000", 60), hiddenFile = Export("HIDDEN", "00.55.000", 55);
+            _site.Laps["DRY"] = FakeGarage61.Lap("DRY", 50, "A", compound: 0);
+            _site.Laps["WET"] = FakeGarage61.Lap("WET", 60, "A", compound: 1);
+
+            var tires = new Garage61Tires(await LoggedInAsync());
+            var folders = new[] { new Garage61AutoPick.SearchFolder(LapsFolder, true) };
+            double Pick(TireType now) => Garage61AutoPick.FindFastest(folders, Session("0"), now, tires.LookUp).Pick!.Result.Lap.LapTime;
+
+            Assert.Equal(60, Pick(TireType.Wet), 3);
+            Assert.Equal(1, _site.Count("/api/v1/laps/WET"));
+            File.Delete(wetFile);
+            Assert.Equal(55, Pick(TireType.Wet), 3); // unknown tires are the last resort on wets
+            File.Delete(hiddenFile);
+            var none = Garage61AutoPick.FindFastest(folders, Session("0"), TireType.Wet, tires.LookUp);
+            Assert.Null(none.Pick);
+            Assert.Equal(1, none.OtherTires);
+            Assert.Equal(50, Pick(TireType.Dry), 3);
+            Assert.Equal(1, _site.Count("/api/v1/laps/DRY")); // remembered
+        }
+
+        [Fact]
+        public async Task Joining_a_session_loads_the_team_lap_and_follows_the_tires()
+        {
+            _site.LapsBySetup["2"].Add(FakeGarage61.Lap("dry", 60, "Dry", wetness: 0, compound: 0));
+            _site.LapsBySetup["2"].Add(FakeGarage61.Lap("wet", 70, "Wet", wetness: 80, compound: 1));
+            _site.Csvs["dry"] = FakeGarage61.Csv(60);
+            _site.Csvs["wet"] = FakeGarage61.Csv(70);
+            var client = await LoggedInAsync();
+            var settings = Settings.Load(Path.Combine(_folder, "settings.json"));
+            settings.LapsFolder = Path.Combine(_folder, "laps");
+            settings.AutoPickGarage61 = false;
+            settings.Garage61Team = "fast";
+
+            await OnUiThread(async () =>
+            {
+                var app = new AppController(Dispatcher.CurrentDispatcher, settings, client, LapsFolder);
+                async Task Settle()
+                {
+                    await Task.Delay(300);
+                    for (int i = 0; app.TeamLapBusy; i++) { Assert.True(i < 200); await Task.Delay(50); }
+                }
+                static TelemetryFrame On(int? compound) => new TelemetryFrame { TireCompound = compound };
+
+                Private("_connected").SetValue(app, true);
+                Private("_session").SetValue(app, Session("1"));
+                Private("_picksPending").SetValue(app, true);
+                app.FollowTires(On(null), 100); // not known yet
+                await Settle();
+                Assert.Null(app.Reference);
+                app.FollowTires(On(0), 101);
+                await Settle();
+                Assert.Equal("Dry tires · G61 Dry Driver (fixed)", app.Reference!.Description);
+
+                app.FollowTires(On(1), 200);
+                Assert.Null(app.Reference); // a dry lap is no use now
+                await Settle();
+                Assert.Equal("Wet tires · G61 Wet Driver (fixed)", app.Reference!.Description);
+
+                // A lap chosen by hand survives the next session.
+                var mine = new ReferenceLap(new LapData { LapTime = 90, ComboKey = Session("1").ComboKey }, ReferenceKind.LastLap, "Last lap");
+                Private("_reference").SetValue(app, mine);
+                Private("_userReference").SetValue(app, mine);
+                Private("_picksPending").SetValue(app, true);
+                app.FollowTires(On(1), 300);
+                await Settle();
+                Assert.Same(mine, app.Reference);
+                app.Dispose();
+            });
+        }
+
+        /// <summary>Wet and dry bests are kept apart, and a slower wet lap still counts as one.</summary>
+        [Fact]
+        public async Task Keeps_a_personal_best_for_each_kind_of_tires()
+        {
+            var client = new Garage61Client(LoginFile, _site.Site);
+            var settings = Settings.Load(Path.Combine(_folder, "settings.json"));
+            settings.LapsFolder = Path.Combine(_folder, "laps");
+            await OnUiThread(() =>
+            {
+                var app = new AppController(Dispatcher.CurrentDispatcher, settings, client, LapsFolder);
+                Private("_session").SetValue(app, Session("1"));
+                var done = typeof(AppController).GetMethod("OnLapCompleted", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                void Drive(double time, int compound)
+                {
+                    Private("_tires").SetValue(app, compound == 1 ? TireType.Wet : TireType.Dry);
+                    typeof(AppController).GetMethod("UseOwnBest", BindingFlags.NonPublic | BindingFlags.Instance)!
+                        .Invoke(app, new object[] { Session("1"), false });
+                    done.Invoke(app, new object[] { new LapData { LapTime = time, IsValid = true, TireCompound = compound } });
+                }
+                Drive(60, 0);
+                Drive(70, 1);
+                Assert.Equal(70, app.Reference!.Lap.LapTime);
+                Drive(65, 0);
+                Assert.Equal(60, app.Reference!.Lap.LapTime);
+                Assert.Equal(60, LapStore.Load("55_testcar", wet: false)!.LapTime);
+                var wet = LapStore.Load("55_testcar", wet: true)!;
+                Assert.Equal((70, TireType.Wet), (wet.LapTime, wet.Tires));
+                app.Dispose();
+                return Task.CompletedTask;
+            });
+        }
+        [Fact]
         public async Task Never_falls_back_when_nothing_fits()
         {
             _site.LapsBySetup["1"].Add(FakeGarage61.Lap("open", 50, "Open"));
@@ -266,27 +401,29 @@ namespace Telementor.Tests
             }
         }
 
-        /// <summary>Runs the test on an STA thread with a WPF dispatcher, like the app's UI thread.</summary>
-        private static Task OnUiThread(Func<Task> test)
+        /// <summary>An STA thread with a WPF dispatcher, like the app's UI thread. WPF allows one Application per process.</summary>
+        private static readonly Lazy<Dispatcher> UiThread = new Lazy<Dispatcher>(() =>
         {
-            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var started = new TaskCompletionSource<Dispatcher>();
             var thread = new Thread(() =>
             {
                 var ui = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }.Dispatcher;
                 System.Windows.Forms.WindowsFormsSynchronizationContext.AutoInstall = false;
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(ui));
-                ui.BeginInvoke(new Action(async () =>
-                {
-                    try { await test(); done.SetResult(); }
-                    catch (Exception ex) { done.SetException(ex); }
-                    finally { ui.BeginInvokeShutdown(DispatcherPriority.Background); }
-                }));
+                started.SetResult(ui);
                 Dispatcher.Run();
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.IsBackground = true;
             thread.Start();
-            return done.Task;
+            return started.Task.Result;
+        });
+
+        private static async Task OnUiThread(Func<Task> test)
+        {
+            string laps = LapStore.Folder; // the controller sets it for the whole process
+            try { await await UiThread.Value.InvokeAsync(test); }
+            finally { LapStore.Folder = laps; }
         }
     }
 }

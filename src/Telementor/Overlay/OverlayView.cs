@@ -204,7 +204,9 @@ namespace Telementor.Overlay
             t1.Trimming = TextTrimming.CharacterEllipsis;
             dc.DrawText(t1, new Point(x, Pad));
 
-            var t2 = Format(reference?.Label ?? "no reference lap", 11, DimText, dpi, Ui);
+            // Orange when the lap was driven on wet tires and dry ones are fitted now, or the other way round.
+            bool otherTires = reference != null && !Tires.Match(reference.Lap.Tires, _controller.TiresNow);
+            var t2 = Format(reference?.Description ?? "no reference lap", 11, otherTires ? Warn : DimText, dpi, Ui);
             t2.MaxTextWidth = maxW;
             t2.MaxLineCount = 1;
             t2.Trimming = TextTrimming.CharacterEllipsis;

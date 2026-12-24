@@ -62,7 +62,7 @@ namespace Telementor.Laps
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iRacing", "telemetry");
     }
 
-    /// <summary>Personal-best laps on disk, one JSON file per track/car combo.</summary>
+    /// <summary>Personal-best laps on disk: one JSON file per track/car combo, and another for its laps on wet tires.</summary>
     public static class LapStore
     {
         internal static readonly JsonSerializerOptions Json = new JsonSerializerOptions
@@ -77,7 +77,15 @@ namespace Telementor.Laps
         /// <summary>Personal bests that couldn't be saved yet. Also the lock for everything that writes laps.</summary>
         private static readonly List<LapData> Unsaved = new List<LapData>();
 
-        public static string FileFor(string comboKey) => Path.Combine(Folder, comboKey + ".json");
+        /// <summary>
+        /// A lap on wet tires would never beat a dry one, so those have a file of their own. The other file holds dry
+        /// laps, and laps saved before Telementor kept the tires.
+        /// </summary>
+        public static string FileName(string comboKey, bool wet) => comboKey + (wet ? "_wet" : "") + ".json";
+
+        public static string FileFor(string comboKey, bool wet) => Path.Combine(Folder, FileName(comboKey, wet));
+
+        private static bool IsWet(LapData lap) => lap.Tires == TireType.Wet;
 
         /// <summary>A saved lap file anywhere, or null if it's missing, can't be read or isn't a valid lap.</summary>
         public static LapData? LoadFile(string path)
@@ -105,14 +113,14 @@ namespace Telementor.Laps
             return null;
         }
 
-        public static LapData? Load(string comboKey)
+        public static LapData? Load(string comboKey, bool wet)
         {
             if (string.IsNullOrEmpty(comboKey)) return null;
-            return LoadFile(FileFor(comboKey));
+            return LoadFile(FileFor(comboKey, wet));
         }
 
         /// <summary>
-        /// Saves the lap as its track/car's personal best and returns it. If the file already holds one that's
+        /// Saves the lap as its track/car's personal best (on wet or dry tires) and returns it. If the file already holds one that's
         /// as fast (it may not have been readable when the session started), that one stays and is returned.
         /// Throws when the lap can't be saved; it's then kept for <see cref="SaveUnsaved"/>.
         /// </summary>
@@ -160,7 +168,7 @@ namespace Telementor.Laps
             {
                 try
                 {
-                    string path = FileFor(lap.ComboKey);
+                    string path = FileFor(lap.ComboKey, IsWet(lap));
                     bool exists = File.Exists(path);
                     var stored = exists ? Read(path) : null;
                     if (stored != null && stored.LapTime <= lap.LapTime) return stored;

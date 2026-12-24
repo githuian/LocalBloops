@@ -29,6 +29,7 @@ namespace Telementor.Telemetry
         public bool OnPitRoad;
         public int TrackSurface;
         public bool IsOnTrack;
+        public int? TireCompound;  // index into the session's DriverTires; null when unknown
     }
 
     public readonly struct VarAccessor
@@ -72,7 +73,7 @@ namespace Telementor.Telemetry
     public sealed class VarLayout
     {
         public VarAccessor SessionTime, Lap, LapDistPct, LapDist, Speed, Throttle, ThrottleRaw, Brake, Gear,
-            SteeringWheelAngle, OnPitRoad, PlayerTrackSurface, IsOnTrack;
+            SteeringWheelAngle, OnPitRoad, PlayerTrackSurface, IsOnTrack, PlayerTireCompound;
 
         public static VarLayout Build(IEnumerable<IrsdkVarHeader> headers)
         {
@@ -97,12 +98,14 @@ namespace Telementor.Telemetry
                 OnPitRoad = Get("OnPitRoad"),
                 PlayerTrackSurface = Get("PlayerTrackSurface"),
                 IsOnTrack = Get("IsOnTrack"),
+                PlayerTireCompound = Get("PlayerTireCompound"),
             };
         }
 
         public TelemetryFrame Read(ReadOnlySpan<byte> rec)
         {
             double throttle = Throttle.Read(rec, 0);
+            int compound = (int)PlayerTireCompound.Read(rec, -1);
             return new TelemetryFrame
             {
                 SessionTime = SessionTime.Read(rec, 0),
@@ -119,6 +122,7 @@ namespace Telementor.Telemetry
                 // Missing vars default to "fine" so older files still produce laps.
                 TrackSurface = (int)PlayerTrackSurface.Read(rec, TrackSurfaceDefault),
                 IsOnTrack = IsOnTrack.Read(rec, 1) != 0,
+                TireCompound = compound >= 0 ? compound : null,
             };
         }
 

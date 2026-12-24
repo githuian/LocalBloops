@@ -205,6 +205,8 @@ namespace Telementor.Laps
             public string Car = "";
             public string Track = "";
             public double LapTime;
+            /// <summary>Garage 61's lap ID; empty when the name has none.</summary>
+            public string Id = "";
         }
 
         /// <summary>"Garage 61 - {driver} - {car} - {track} - {mm.ss.fff} - {id}"</summary>
@@ -217,6 +219,8 @@ namespace Telementor.Laps
                 meta.Driver = parts[1].Trim();
                 meta.Car = parts[2].Trim();
                 meta.Track = string.Join(" - ", parts, 3, parts.Length - 5).Trim();
+                var id = Regex.Match(parts[^1], @"^\s*([A-Za-z0-9_-]+)(?: ?\(\d+\))?\s*$"); // browsers add " (1)" to a copy
+                if (id.Success) meta.Id = id.Groups[1].Value;
             }
 
             var m = Regex.Match(name, @"(?:^| - )(\d{1,2})\.(\d{2})\.(\d{3})(?: - |$)");

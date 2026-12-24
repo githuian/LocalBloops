@@ -9,7 +9,7 @@ namespace Telementor.Laps
 {
     /// <summary>
     /// Searches the laps folder, with all its subfolders, for the fastest lap of a track/car:
-    /// saved laps named {combo}.json and iRacing .ibt files. (Garage 61 CSVs are found by Garage61AutoPick.)
+    /// saved laps named {combo}.json or {combo}_wet.json and iRacing .ibt files. (Garage 61 CSVs are found by Garage61AutoPick.)
     ///
     /// Reading a whole .ibt is slow, so the first search reads only each file's header to learn its
     /// track/car, and fully scans only the files of the combo being searched for. What it learns is kept in
@@ -18,13 +18,19 @@ namespace Telementor.Laps
     /// </summary>
     public sealed class LapLibrary
     {
+        public sealed class IndexLap
+        {
+            public double Time { get; set; }
+            public TireType Tires { get; set; }
+        }
+
         public sealed class IndexEntry
         {
             public long Size { get; set; }
             public long ModifiedTicks { get; set; }
             public string ComboKey { get; set; } = "";
-            /// <summary>Fastest valid lap; 0 = none; -1 = not scanned yet.</summary>
-            public double BestLap { get; set; } = -1;
+            /// <summary>Every valid lap; null = not scanned yet (or by a version that didn't keep the tires).</summary>
+            public List<IndexLap>? Laps { get; set; }
             public bool OffTrackInvalidates { get; set; }
         }
 
@@ -37,6 +43,8 @@ namespace Telementor.Laps
             public int SavedLaps { get; set; }
             public int IbtFiles { get; set; }
             public int IbtMatching { get; set; }
+            /// <summary>There are laps, but only on dry tires when wets are fitted now or the other way round.</summary>
+            public bool OnlyOtherTires { get; set; }
         }
 
         private readonly string _indexPath;
@@ -49,7 +57,8 @@ namespace Telementor.Laps
             _indexPath = indexPath ?? System.IO.Path.Combine(AppPaths.Root, "ibt-index.json");
         }
 
-        public Result FindBest(string folder, string comboKey, bool offTrackInvalidates, CancellationToken ct)
+        /// <param name="now">The tires fitted now: laps on the other kind are left out.</param>
+        public Result FindBest(string folder, string comboKey, bool offTrackInvalidates, TireType now, CancellationToken ct)
         {
             var res = new Result();
             if (string.IsNullOrEmpty(comboKey) || !Directory.Exists(folder)) return res;
@@ -65,13 +74,16 @@ namespace Telementor.Laps
                     MatchCasing = MatchCasing.CaseInsensitive,
                 };
 
-                // Saved laps: {combo}.json in any subfolder.
-                foreach (var path in Directory.EnumerateFiles(folder, comboKey + ".json", options))
+                // Saved laps: {combo}.json and {combo}_wet.json in any subfolder.
+                bool anyLap = false;
+                foreach (bool wet in new[] { false, true })
+                foreach (var path in Directory.EnumerateFiles(folder, LapStore.FileName(comboKey, wet), options))
                 {
                     ct.ThrowIfCancellationRequested();
                     res.SavedLaps++;
                     var lap = LapStore.LoadFile(path);
-                    if (lap != null && (res.Best == null || lap.LapTime < res.Best.LapTime))
+                    anyLap |= lap != null;
+                    if (lap != null && Tires.IsBetter(lap, res.Best, now))
                     {
                         res.Best = lap;
                         res.Path = path;
@@ -80,7 +92,7 @@ namespace Telementor.Laps
                 }
 
                 string? ibtPath = null;
-                double ibtTime = double.MaxValue;
+                IndexLap? ibtBest = null;
                 LapData? ibtLap = null;
                 bool dirty = false;
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -106,7 +118,7 @@ namespace Telementor.Laps
                         catch (Exception ex)
                         {
                             Log.Info($"Laps folder: can't read {path}: {ex.Message}");
-                            e.BestLap = 0;
+                            e.Laps = new List<IndexLap>();
                         }
                         lock (_lock) _index![path] = e;
                         dirty = true;
@@ -115,43 +127,46 @@ namespace Telementor.Laps
                     if (!string.Equals(e.ComboKey, comboKey, StringComparison.OrdinalIgnoreCase)) continue;
                     res.IbtMatching++;
 
-                    if (e.BestLap < 0 || e.OffTrackInvalidates != offTrackInvalidates)
+                    LapData? lap = null; // when known from the index, it's read only if it wins
+                    if (e.Laps == null || e.OffTrackInvalidates != offTrackInvalidates)
                     {
-                        LapData? lap = null;
-                        try { lap = FastestInIbt(path, offTrackInvalidates); }
+                        var laps = new List<IndexLap>();
+                        try { lap = BestInIbt(path, offTrackInvalidates, now, laps); }
                         catch (Exception ex) { Log.Info($"Laps folder: scanning {path} failed: {ex.Message}"); }
-                        e.BestLap = lap?.LapTime ?? 0;
+                        e.Laps = laps;
                         e.OffTrackInvalidates = offTrackInvalidates;
                         dirty = true;
-                        if (lap != null && lap.LapTime < ibtTime)
-                        {
-                            ibtTime = lap.LapTime;
-                            ibtPath = path;
-                            ibtLap = lap;
-                        }
                     }
-                    else if (e.BestLap > 0 && e.BestLap < ibtTime)
+                    anyLap |= e.Laps.Count > 0;
+                    foreach (var l in e.Laps)
                     {
-                        ibtTime = e.BestLap;
+                        bool better = ibtBest == null
+                            ? Tires.Match(l.Tires, now)
+                            : Tires.IsBetter(l.Tires, l.Time, ibtBest.Tires, ibtBest.Time, now);
+                        if (!better) continue;
+                        ibtBest = l;
                         ibtPath = path;
-                        ibtLap = null; // known from the index; read it only if it wins
+                        ibtLap = lap;
                     }
                 }
 
-                if (ibtPath != null && (res.Best == null || ibtTime < res.Best.LapTime))
+                if (ibtPath != null && (res.Best == null
+                    || Tires.IsBetter(ibtBest!.Tires, ibtBest.Time, res.Best.Tires, res.Best.LapTime, now)))
                 {
                     if (ibtLap == null)
                     {
-                        try { ibtLap = FastestInIbt(ibtPath, offTrackInvalidates); }
+                        try { ibtLap = BestInIbt(ibtPath, offTrackInvalidates, now); }
                         catch (Exception ex) { Log.Info($"Laps folder: reading {ibtPath} failed: {ex.Message}"); }
                     }
-                    if (ibtLap != null && (res.Best == null || ibtLap.LapTime < res.Best.LapTime))
+                    if (ibtLap != null && Tires.IsBetter(ibtLap, res.Best, now))
                     {
                         res.Best = ibtLap;
                         res.Path = ibtPath;
                         res.FromIbt = true;
                     }
                 }
+
+                res.OnlyOtherTires = res.Best == null && anyLap;
 
                 // Forget files that are gone from this folder.
                 lock (_lock)
@@ -166,7 +181,7 @@ namespace Telementor.Laps
                 if (dirty) SaveIndex();
 
                 Log.Info($"Laps folder search in {folder}: {res.SavedLaps} saved lap(s), {res.IbtMatching} of {res.IbtFiles} .ibt file(s) match {comboKey}; "
-                    + (res.Best != null ? $"best {LapData.FormatLapTime(res.Best.LapTime)} from {res.Path}" : "no lap"));
+                    + (res.Best != null ? $"best {LapData.FormatLapTime(res.Best.LapTime)} ({Tires.Describe(res.Best.Tires)}) from {res.Path}" : "no lap"));
                 return res;
             }
             finally
@@ -175,15 +190,22 @@ namespace Telementor.Laps
             }
         }
 
-        /// <summary>The fastest valid lap in an .ibt file, stamped with its track/car, or null.</summary>
-        public static LapData? FastestInIbt(string path, bool offTrackInvalidates)
+        /// <summary>
+        /// The fastest valid lap in an .ibt file on the tires fitted now (Unknown: on any), stamped with its track/car.
+        /// Null when there's none.
+        /// </summary>
+        /// <param name="all">Gets every valid lap's time and tires.</param>
+        public static LapData? BestInIbt(string path, bool offTrackInvalidates, TireType now, List<IndexLap>? all = null)
         {
             using var ibt = IbtFile.Open(path);
             var recorder = new LapRecorder(trackLive: false) { OffTrackInvalidates = offTrackInvalidates };
             LapData? fastest = null;
             recorder.LapCompleted += lap =>
             {
-                if (lap.IsValid && (fastest == null || lap.LapTime < fastest.LapTime)) fastest = lap;
+                if (!lap.IsValid) return;
+                lap.Tires = ibt.Session.TiresOf(lap.TireCompound);
+                all?.Add(new IndexLap { Time = lap.LapTime, Tires = lap.Tires });
+                if (Tires.IsBetter(lap, fastest, now)) fastest = lap;
             };
             foreach (var frame in ibt.ReadFrames()) recorder.Add(frame);
 
@@ -195,13 +217,14 @@ namespace Telementor.Laps
             return fastest;
         }
 
-        /// <summary>Records which track/car a lap belongs to.</summary>
+        /// <summary>Records which track/car a lap belongs to, and what kind of tires it was on.</summary>
         public static void Stamp(LapData lap, SessionInfo s)
         {
             lap.ComboKey = s.ComboKey;
             lap.TrackName = s.TrackFullName;
             lap.CarName = s.CarScreenName;
             lap.TrackLengthMeters = s.TrackLengthMeters;
+            lap.Tires = s.TiresOf(lap.TireCompound);
         }
 
         private void LoadIndex()

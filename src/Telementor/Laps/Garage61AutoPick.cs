@@ -24,6 +24,7 @@ namespace Telementor.Laps
     {
         private const double MaxLengthDiff = 0.03;
         private const int MaxFilesToOpen = 6;
+        private const int MaxLookups = 20;
 
         // A lap picked right after downloading it may still be locked (browser, virus scan), empty or
         // half-written. Such files are retried for a while before settling for a slower lap.
@@ -63,8 +64,9 @@ namespace Telementor.Laps
 
         public sealed class Candidate
         {
-            public Candidate(string path, string driver, string car, string track, double lapTime, bool downloading = false)
+            public Candidate(string path, string driver, string car, string track, double lapTime, string id, bool downloading = false)
             {
+                Id = id;
                 Downloading = downloading;
                 Path = path;
                 Driver = driver;
@@ -78,6 +80,9 @@ namespace Telementor.Laps
             public string Car { get; }
             public string Track { get; }
             public double LapTime { get; }
+            /// <summary>Garage 61's lap ID; empty when the name has none.</summary>
+            public string Id { get; }
+            public TireType Tires { get; set; }
             /// <summary>The browser hasn't finished this file (it still has its temporary name).</summary>
             public bool Downloading { get; }
         }
@@ -93,7 +98,7 @@ namespace Telementor.Laps
 
             public string Path { get; }
             public Garage61Csv.Result Result { get; }
-            /// <summary>How many files matched by name (before the track-length check).</summary>
+            /// <summary>How many files matched by name and tires (before the track-length check).</summary>
             public int Matches { get; }
         }
 
@@ -131,7 +136,7 @@ namespace Telementor.Laps
                         var meta = Garage61Csv.ParseFileName(Path.GetFileNameWithoutExtension(name));
                         if (meta.Car.Length == 0 || meta.Track.Length == 0) continue;
                         if (!carWords.IsSubsetOf(Words(meta.Car)) || !trackWords.IsSubsetOf(Words(meta.Track))) continue;
-                        result.Add(new Candidate(path, meta.Driver, meta.Car, meta.Track, meta.LapTime, partial != null));
+                        result.Add(new Candidate(path, meta.Driver, meta.Car, meta.Track, meta.LapTime, meta.Id, partial != null));
                     }
                 }
                 catch (Exception ex)
@@ -149,19 +154,23 @@ namespace Telementor.Laps
         /// Opens at most a few files, fastest first. Pick is null when nothing fits. A file that isn't
         /// ready yet (just downloaded) is waited for, so this can block for a few seconds. Unreadable
         /// names the fastest matching file that had to be skipped because it couldn't be read.
+        /// Laps on wet tires are never used for dry ones or the other way round; OtherTires counts the files left out for that.
         /// </summary>
-        public static (Pick? Pick, string? Unreadable) FindFastest(IReadOnlyCollection<SearchFolder> folders, SessionInfo session)
+        /// <param name="now">The tires fitted now.</param>
+        /// <param name="lookUp">Finds the tire compounds of laps by Garage 61 lap ID.</param>
+        public static (Pick? Pick, string? Unreadable, int OtherTires) FindFastest(IReadOnlyCollection<SearchFolder> folders,
+            SessionInfo session, TireType now = TireType.Unknown, Func<IEnumerable<string>, Dictionary<string, int?>>? lookUp = null)
         {
             var clock = Stopwatch.StartNew();
             bool waited = false;
             while (true)
             {
                 bool mayWait = clock.Elapsed < MaxWait;
-                var pick = TryFindFastest(folders, session, mayWait, out string? notReady, out string? unreadable);
+                var pick = TryFindFastest(folders, session, now, lookUp, mayWait, out string? notReady, out string? unreadable, out int otherTires);
                 if (notReady == null)
                 {
                     if (waited) Log.Info($"Garage 61 auto-pick: waited {clock.ElapsedMilliseconds} ms for a file to be ready");
-                    return (pick, unreadable);
+                    return (pick, unreadable, otherTires);
                 }
                 if (!waited) Log.Info($"Garage 61 auto-pick: waiting for {notReady}");
                 waited = true;
@@ -170,11 +179,25 @@ namespace Telementor.Laps
         }
 
         /// <summary>One pass over the files. With mayWait, stops at a file worth waiting for and returns it in notReady.</summary>
-        private static Pick? TryFindFastest(IReadOnlyCollection<SearchFolder> folders, SessionInfo session, bool mayWait,
-            out string? notReady, out string? unreadable)
+        private static Pick? TryFindFastest(IReadOnlyCollection<SearchFolder> folders, SessionInfo session,
+            TireType now, Func<IEnumerable<string>, Dictionary<string, int?>>? lookUp, bool mayWait,
+            out string? notReady, out string? unreadable, out int otherTires)
         {
             notReady = unreadable = null;
             var candidates = FindCandidates(folders, session);
+            int found = candidates.Count;
+            if (now != TireType.Unknown)
+            {
+                if (lookUp != null && found > 0)
+                {
+                    var compounds = lookUp(candidates.Take(MaxLookups).Select(c => c.Id));
+                    foreach (var c in candidates) c.Tires = session.TiresOf(compounds.GetValueOrDefault(c.Id));
+                }
+                // On wet tires, laps with unknown tires go last. A stable sort, so the rest stays fastest first.
+                candidates = candidates.Where(c => Tires.Match(c.Tires, now))
+                    .OrderBy(c => now == TireType.Wet && c.Tires != now).ToList();
+            }
+            otherTires = found - candidates.Count;
 
             foreach (var c in candidates.Take(MaxFilesToOpen))
             {
@@ -197,6 +220,7 @@ namespace Telementor.Laps
                     continue;
                 }
 
+                loaded.Lap.Tires = c.Tires;
                 double sessionLen = session.TrackLengthMeters;
                 double lapLen = loaded.Lap.TrackLengthMeters;
                 if (sessionLen > 0 && lapLen > 0 && Math.Abs(lapLen - sessionLen) / sessionLen > MaxLengthDiff)
@@ -205,12 +229,12 @@ namespace Telementor.Laps
                     continue;
                 }
 
-                Log.Info($"Garage 61 auto-pick: chose {Path.GetFileName(c.Path)} ({LapData.FormatLapTime(loaded.Lap.LapTime)}), "
+                Log.Info($"Garage 61 auto-pick: chose {Path.GetFileName(c.Path)} ({LapData.FormatLapTime(loaded.Lap.LapTime)}, {Tires.Describe(c.Tires)}), "
                     + $"{candidates.Count} file(s) match '{session.TrackFullName}' / '{session.CarScreenName}' by name");
                 return new Pick(c.Path, loaded, candidates.Count);
             }
             Log.Info($"Garage 61 auto-pick: nothing usable in {Describe(folders)}; {candidates.Count} file(s) match "
-                + $"'{session.TrackFullName}' / '{session.CarScreenName}' by name");
+                + $"'{session.TrackFullName}' / '{session.CarScreenName}' by name, {otherTires} left out for their tires");
             return null;
         }
 

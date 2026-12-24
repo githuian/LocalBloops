@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using Telementor.Laps;
 
 namespace Telementor.Telemetry
 {
@@ -24,6 +26,15 @@ namespace Telementor.Telemetry
         public string CarId { get; private set; } = "";
         /// <summary>Whether the session has a fixed setup; null when iRacing doesn't say.</summary>
         public bool? FixedSetup { get; private set; }
+
+        /// <summary>The car's tire compounds by index, e.g. 0 "Hard", 1 "Wet". Empty when iRacing doesn't say.</summary>
+        private readonly Dictionary<int, string> _compounds = new Dictionary<int, string>();
+
+        /// <summary>Whether a compound (PlayerTireCompound, or Garage 61's number for a lap) is a dry or a wet tire.</summary>
+        public TireType TiresOf(int? compound) =>
+            compound is int c && _compounds.TryGetValue(c, out var type)
+                ? type.Contains("wet", StringComparison.OrdinalIgnoreCase) ? TireType.Wet : TireType.Dry
+                : TireType.Unknown;
 
         public bool HasCombo => TrackId.Length > 0 && CarPath.Length > 0;
 
@@ -48,6 +59,9 @@ namespace Telementor.Telemetry
             {
                 info.TrackLengthMeters = len.Groups[2].Value == "mi" ? l * 1609.344 : l * 1000.0;
             }
+
+            foreach (Match m in Regex.Matches(yaml, @"^\s*-\s*TireIndex:\s*(\d+)\s*\n\s*TireCompoundType:[ \t]*(.*?)\s*$", RegexOptions.Multiline))
+                info._compounds[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)] = Unquote(m.Groups[2].Value);
 
             if (int.TryParse(Value(yaml, "DriverCarIdx"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var idx))
             {

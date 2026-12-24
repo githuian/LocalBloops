@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Serialization;
 
 namespace Telementor.Laps
 {
@@ -18,6 +19,10 @@ namespace Telementor.Laps
         public int LapNumber { get; set; }
         public double LapTime { get; set; }
         public bool IsValid { get; set; }
+        /// <summary>Unknown for laps saved by 1.1.0 and older, and for Garage 61 CSVs that couldn't be looked up.</summary>
+        public TireType Tires { get; set; }
+        /// <summary>The compound's number, which only the session can tell to be a dry or a wet tire.</summary>
+        [JsonIgnore] public int? TireCompound { get; set; }
         public DateTime RecordedUtc { get; set; } = DateTime.UtcNow;
 
         public float[] Time { get; set; } = new float[Bins];      // s since lap start

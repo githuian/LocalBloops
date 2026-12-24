@@ -42,6 +42,11 @@ namespace Telementor
 
         /// <summary>Chosen by the app (a folder search or the team lap) rather than loaded by the user.</summary>
         public bool AutoPicked { get; }
+
+        /// <summary>The tires and where the lap came from: "Dry tires · Local PB", "Local PB · tires unknown".</summary>
+        public string Description => Lap.Tires != TireType.Unknown
+            ? $"{Tires.Describe(Lap.Tires)} · {Label}"
+            : $"{Label} · {Tires.Describe(Lap.Tires)}";
     }
 
     /// <summary>Everything the overlay needs for one frame, captured in one go.</summary>
@@ -120,6 +125,7 @@ namespace Telementor
             _ui = ui;
             Settings = settings;
             _garage61 = garage61;
+            _garage61Tires = new Garage61Tires(garage61);
             _teamLapsFolder = teamLapsFolder;
             _recorder.OffTrackInvalidates = Settings.OffTrackInvalidatesLap;
             LapStore.Folder = Settings.EffectiveLapsFolder;
@@ -354,6 +360,7 @@ namespace Telementor
         {
             Log.Info(connected ? "iRacing connected (in a session)" : "iRacing disconnected");
             _connected = connected;
+            if (connected) _picksPending = true; // another session, perhaps with other tires or setup rules
             if (!connected)
             {
                 lock (_recorderLock) _recorder.Reset();
@@ -403,26 +410,119 @@ namespace Telementor
             lock (_recorderLock) _recorder.Reset();
             _last = null;
             _folderBest = null;
-            _best = LapStore.Load(info.ComboKey);
+            _tires = TireType.Unknown;
+            _userReference = null;
+            UseOwnBest(info, comboChanged: true); // until the first frame tells the tires
+            _picksPending = true;
+            Ui(() => _tray?.Refresh());
+        }
+
+        /// <summary>
+        /// Loads the personal best for the tires fitted now, and makes it the reference unless the current one still suits.
+        /// </summary>
+        private void UseOwnBest(SessionInfo info, bool comboChanged)
+        {
+            var now = _tires;
+            bool wet = now == TireType.Wet;
+            var best = _best = LapStore.Load(info.ComboKey, wet);
+            if (best == null && wet)
+            {
+                // Better than nothing if it was saved before Telementor kept the tires.
+                best = LapStore.Load(info.ComboKey, wet: false);
+                if (best != null && !Tires.Match(best.Tires, now)) best = null;
+            }
 
             // A Garage 61 lap the user loaded has no iRacing combo key, and was picked on purpose: keep
             // it. One the auto-pick chose belonged to the previous combo, so it goes like any other.
             var current = _reference;
-            bool manualGarage61 = current != null && current.Kind == ReferenceKind.Garage61 && !current.AutoPicked;
-            if (current == null || (!manualGarage61 && current.Lap.ComboKey != info.ComboKey))
-            {
-                _reference = _best != null ? new ReferenceLap(_best, ReferenceKind.PersonalBest, PbLabel) : null;
-            }
+            // A CSV loaded before the session was known.
+            if (current != null && current.Lap.Tires == TireType.Unknown) current.Lap.Tires = info.TiresOf(current.Lap.TireCompound);
+            bool drop;
+            if (current == null) drop = true;
+            else if (current.Kind == ReferenceKind.Garage61 && !current.AutoPicked) drop = false;
+            else if (comboChanged && current.Lap.ComboKey != info.ComboKey) drop = true;
+            else if (current.Kind == ReferenceKind.PersonalBest)
+                drop = !Tires.Match(current.Lap.Tires, now) || (best != null && Tires.IsBetter(best, current.Lap, now));
+            else if (current == _userReference) drop = false;
+            else drop = current.AutoPicked && (!Tires.Match(current.Lap.Tires, now)
+                || (current == _teamReference && _teamReferenceFixed != info.FixedSetup));
+            if (!drop) return;
 
-            bool autoPick = Settings.AutoPickGarage61 && !_demoMode && info.HasCombo;
-            bool searchFolder = !_demoMode && info.HasCombo;
+            var reference = best != null ? new ReferenceLap(best, ReferenceKind.PersonalBest, PbLabel) : null;
+            if (current != null && current == _userReference) _userReference = reference; // still "my best lap"
+            _reference = reference;
+        }
+
+        // ---- tires and automatic picks ----
+
+        /// <summary>How long to wait for iRacing to report the tires before picking laps without knowing them.</summary>
+        private const double TireWait = 5; // s
+
+        private volatile TireType _tires;
+        /// <summary>The reference the user chose from the menu, which automatic picks leave alone.</summary>
+        private volatile ReferenceLap? _userReference;
+        /// <summary>We just joined a session: choose laps for it as soon as the tires are known.</summary>
+        private volatile bool _picksPending;
+        private double? _picksPendingSince; // telemetry thread only, like _nextTireCheck
+        private double _nextTireCheck;
+
+        /// <summary>The tires fitted to the car now.</summary>
+        public TireType TiresNow => _tires;
+
+        /// <summary>Follows the tires, and picks reference laps on joining a session and on a change between dry and wet.</summary>
+        internal void FollowTires(in TelemetryFrame f, double now)
+        {
+            if (now < _nextTireCheck) return;
+            var info = _session;
+            if (info == null || !info.HasCombo) return;
+            _nextTireCheck = now + 0.5;
+
+            var read = info.TiresOf(f.TireCompound);
+            var before = _tires;
+            if (_picksPending)
+            {
+                _picksPendingSince ??= now;
+                if (read == TireType.Unknown && now - _picksPendingSince < TireWait) return;
+                _picksPending = false;
+                _picksPendingSince = null;
+                _tires = read;
+                PickReferences(info, changedTires: false);
+                return;
+            }
+            if (read == TireType.Unknown || read == before) return;
+            _tires = read;
+            PickReferences(info, changedTires: before != TireType.Unknown);
+        }
+
+        /// <param name="changedTires">Dry tires were swapped for wets or back during the session.</param>
+        private void PickReferences(SessionInfo info, bool changedTires)
+        {
+            var now = _tires;
+            Log.Info($"Picking reference laps for {info.Describe()}, {Tires.Describe(now)}");
+            UseOwnBest(info, comboChanged: false);
+            bool demo = _demoMode;
             Ui(() =>
             {
                 _tray?.Refresh();
-                if (searchFolder) SearchLapsFolder(info, userAsked: false);
-                if (autoPick) AutoPickGarage61(info, userAsked: false);
+                if (changedTires) _tray?.Notify(Tires.Describe(now) + " fitted",
+                    $"Telementor is looking for a reference lap on {TireWord(now)} tires.");
+                if (demo) return;
+                SearchLapsFolder(info, userAsked: false);
+                if (Settings.AutoPickGarage61) AutoPickGarage61(info, userAsked: false);
                 else WarnIfTrackMismatch();
+                AutoGetTeamLap();
             });
+        }
+
+        private static string TireWord(TireType tires) => tires == TireType.Wet ? "wet" : "dry";
+
+        /// <summary>Whether the reference is one the user chose for this track, which automatic picks leave alone.</summary>
+        private bool HasUserReference(SessionInfo session)
+        {
+            var current = _reference;
+            if (current == null) return false;
+            return current == _userReference
+                || (current.Kind == ReferenceKind.Garage61 && !current.AutoPicked && TrackLengthMatches(current.Lap, session));
         }
 
         // ---- laps folder ----
@@ -430,7 +530,8 @@ namespace Telementor
         public string LapsFolder => Settings.EffectiveLapsFolder;
 
         /// <summary>
-        /// Searches the laps folder and its subfolders for the fastest .ibt or saved lap of this track/car.
+        /// Searches the laps folder and its subfolders for the fastest .ibt or saved lap of this track/car on the
+        /// tires fitted now.
         /// It becomes the reference when there's none yet or the reference is a slower personal best or an
         /// earlier find; a lap you picked yourself and Garage 61 laps are kept. When the user asks (tray menu)
         /// it replaces any reference.
@@ -441,8 +542,9 @@ namespace Telementor
             Interlocked.Exchange(ref _librarySearch, cts)?.Cancel();
             string folder = Settings.EffectiveLapsFolder;
             bool offTrack = Settings.OffTrackInvalidatesLap;
+            var now = _tires;
 
-            Task.Run(() => _library.FindBest(folder, session.ComboKey, offTrack, cts.Token), cts.Token).ContinueWith(t => Ui(() =>
+            Task.Run(() => _library.FindBest(folder, session.ComboKey, offTrack, now, cts.Token), cts.Token).ContinueWith(t => Ui(() =>
             {
                 if (t.IsCanceled || cts.IsCancellationRequested) return;
                 if (t.IsFaulted)
@@ -461,25 +563,27 @@ namespace Telementor
                     _folderBest = null;
                     if (userAsked)
                         _tray?.Notify("No lap in the laps folder",
-                            $"No .ibt or saved lap for {session.Describe()} in {folder} or its subfolders "
-                            + $"({found.IbtFiles} .ibt file(s) checked).");
+                            found.OnlyOtherTires
+                                ? $"{folder} has laps for {session.Describe()}, but none on {TireWord(now)} tires."
+                                : $"No .ibt or saved lap for {session.Describe()} in {folder} or its subfolders "
+                                + $"({found.IbtFiles} .ibt file(s) checked).");
                     return;
                 }
 
                 var lap = found.Best;
                 string label = found.FromIbt
                     ? $"IBT {Path.GetFileNameWithoutExtension(found.Path)} L{lap.LapNumber} (auto)"
-                    : string.Equals(Path.GetFullPath(found.Path), Path.GetFullPath(LapStore.FileFor(session.ComboKey)), StringComparison.OrdinalIgnoreCase)
+                    : new[] { false, true }.Any(wet => string.Equals(Path.GetFullPath(found.Path!),
+                        Path.GetFullPath(LapStore.FileFor(session.ComboKey, wet)), StringComparison.OrdinalIgnoreCase))
                         ? PbLabel
                         : $"Saved lap ({Path.GetFileName(Path.GetDirectoryName(found.Path))})";
                 var reference = new ReferenceLap(lap, found.FromIbt ? ReferenceKind.Ibt : ReferenceKind.PersonalBest, label, autoPicked: true);
                 _folderBest = reference;
 
                 var current = _reference;
-                bool replaceable = current == null
-                    || current.Kind == ReferenceKind.PersonalBest
-                    || (current.Kind == ReferenceKind.Ibt && current.AutoPicked);
-                bool use = userAsked || (replaceable && (current == null || lap.LapTime < current.Lap.LapTime));
+                bool replaceable = current == null || (current != _userReference
+                    && (current.Kind == ReferenceKind.PersonalBest || (current.Kind == ReferenceKind.Ibt && current.AutoPicked)));
+                bool use = userAsked || (replaceable && Tires.IsBetter(lap, current?.Lap, now));
                 if (!use)
                 {
                     Log.Info($"Laps folder: keeping reference '{current?.Label}' over {LapData.FormatLapTime(lap.LapTime)} from {found.Path}");
@@ -489,11 +593,12 @@ namespace Telementor
                 bool changed = current == null || current.Label != label || current.Lap.LapTime != lap.LapTime;
                 if (current?.Kind == ReferenceKind.Garage61) ForgetGarage61Reference();
                 _reference = reference;
+                if (userAsked) _userReference = reference;
                 _tray?.Refresh();
                 if (changed || userAsked)
                 {
                     _tray?.Notify("Lap found in laps folder",
-                        $"{LapData.FormatLapTime(lap.LapTime)} · {label} · {found.IbtMatching} matching .ibt, {found.SavedLaps} saved lap(s)");
+                        $"{LapData.FormatLapTime(lap.LapTime)} · {reference.Description} · {found.IbtMatching} matching .ibt, {found.SavedLaps} saved lap(s)");
                 }
             }), TaskScheduler.Default);
         }
@@ -536,7 +641,7 @@ namespace Telementor
             var s = _session;
             if (s != null && s.HasCombo && !_demoMode)
             {
-                _best = LapStore.Load(s.ComboKey);
+                _best = LapStore.Load(s.ComboKey, _tires == TireType.Wet);
                 _folderBest = null;
                 SearchLapsFolder(s, userAsked: false);
                 if (Settings.AutoPickGarage61) AutoPickGarage61(s, userAsked: false);
@@ -551,15 +656,16 @@ namespace Telementor
 
         /// <summary>
         /// Looks in Downloads and the laps folder (with subfolders) for the fastest Garage 61 export of this
-        /// track/car and makes it the reference. A Garage 61 lap the user loaded by hand for this track wins
-        /// over the auto-pick, unless the user asked for the pick (tray menu).
+        /// track/car on the tires fitted now and makes it the reference. A lap the user chose for this track, or a
+        /// better team lap, wins over the auto-pick, unless the user asked for the pick (tray menu).
         /// </summary>
         private void AutoPickGarage61(SessionInfo session, bool userAsked)
         {
             var folders = Garage61AutoPick.FoldersFor(Settings.EffectiveLapsFolder);
             string folder = Garage61AutoPick.Describe(folders);
             int search = ++_garage61Search;
-            Task.Run(() => Garage61AutoPick.FindFastest(folders, session)).ContinueWith(t => Ui(() =>
+            var now = _tires;
+            Task.Run(() => Garage61AutoPick.FindFastest(folders, session, now, _garage61Tires.LookUp)).ContinueWith(t => Ui(() =>
             {
                 // A search can wait for a download to finish; a newer one has seen everything this one did.
                 if (search != _garage61Search) return;
@@ -572,12 +678,15 @@ namespace Telementor
                 // The session may have moved on while the files were read.
                 if (_demoMode || _session?.ComboKey != session.ComboKey) return;
 
-                var (pick, unreadable) = t.Result;
+                var (pick, unreadable, otherTires) = t.Result;
                 if (pick == null)
                 {
                     if (userAsked && unreadable != null)
                         _tray?.Notify("Couldn't read the Garage 61 lap",
                             $"{unreadable} matches, but it's still downloading, in use or incomplete. Try again in a moment.");
+                    else if (userAsked && otherTires > 0)
+                        _tray?.Notify("No Garage 61 lap for these tires",
+                            $"{otherTires} Garage 61 CSV(s) match {session.Describe()}, but none is on {TireWord(now)} tires.");
                     else if (userAsked)
                         _tray?.Notify("No Garage 61 lap found",
                             $"No Garage 61 CSV in {folder} matches {session.Describe()}. Download one from Garage 61 first.");
@@ -586,21 +695,27 @@ namespace Telementor
                 }
 
                 var current = _reference;
-                if (!userAsked && current != null && current.Kind == ReferenceKind.Garage61 && !current.AutoPicked
-                    && TrackLengthMatches(current.Lap, session))
+                if (!userAsked && HasUserReference(session))
                 {
-                    Log.Info("Garage 61 auto-pick: keeping the Garage 61 lap loaded by hand for this track");
+                    Log.Info("Garage 61 auto-pick: keeping the lap chosen by hand for this track");
+                    return;
+                }
+                if (!userAsked && current != null && current == _teamReference
+                    && !Tires.IsBetter(pick.Result.Lap, current.Lap, now))
+                {
+                    Log.Info("Garage 61 auto-pick: keeping the team lap");
                     return;
                 }
 
                 bool same = current != null && current.Kind == ReferenceKind.Garage61
                     && string.Equals(Settings.Garage61Reference, pick.Path, StringComparison.OrdinalIgnoreCase);
                 ApplyGarage61(pick.Result, pick.Path, autoPicked: true);
+                if (userAsked) _userReference = _reference;
                 if (!same || userAsked)
                 {
                     var lap = pick.Result.Lap;
                     _tray?.Notify("Garage 61 lap picked",
-                        $"{LapData.FormatLapTime(lap.LapTime)} · {Garage61Driver(pick.Result, pick.Path)} · fastest of {pick.Matches} matching file(s)"
+                        $"{LapData.FormatLapTime(lap.LapTime)} · {Garage61Driver(pick.Result, pick.Path)} · {Tires.Describe(lap.Tires)} · fastest of {pick.Matches} matching file(s)"
                         + (userAsked && unreadable != null ? $". Skipped a file that couldn't be read: {unreadable}" : ""));
                 }
             }), TaskScheduler.Default);
@@ -649,6 +764,7 @@ namespace Telementor
             // Recorder first, so the lap in progress always covers the newest frame the overlay can see.
             lock (_recorderLock) _recorder.Add(f);
             lock (_frameLock) _frames.Add(f, now);
+            FollowTires(f, now);
         }
 
         // ---- demo mode ----
@@ -712,10 +828,13 @@ namespace Telementor
             if (s != null) Stamp(lap, s);
             _last = lap;
 
-            var best = _best;
+            // Wet and dry tires each have their own best. _best can still be the other one's if the change was only just seen.
+            bool wet = lap.Tires == TireType.Wet;
+            bool forNow = wet == (_tires == TireType.Wet);
+            var best = forNow || s == null ? _best : LapStore.Load(s.ComboKey, wet);
             if (!lap.IsValid || s == null || !s.HasCombo || (best != null && best.LapTime <= lap.LapTime)) return;
 
-            string title = "New personal best";
+            string title = wet ? "New personal best on wet tires" : "New personal best";
             string text = $"{LapData.FormatLapTime(lap.LapTime)} saved for {s.Describe()}";
             try
             {
@@ -725,18 +844,20 @@ namespace Telementor
             {
                 Log.Error("Saving the personal best failed", ex);
                 best = lap;
-                title = "New personal best isn't saved yet";
+                title += " isn't saved yet";
                 text = $"{LapData.FormatLapTime(lap.LapTime)} for {s.Describe()} couldn't be saved. Telementor tries again "
                     + $"when it closes or when you choose another laps folder. {ex.Message}";
             }
-            _best = best;
+            if (forNow) _best = best;
 
             // Not the new lap when the file held a faster one, which couldn't be read when the session started.
             bool isNew = best == lap;
             var current = _reference;
-            if (current == null || (current.Kind == ReferenceKind.PersonalBest && (isNew || best.LapTime < current.Lap.LapTime)))
+            if (forNow && (current == null || (current.Kind == ReferenceKind.PersonalBest && (isNew || best.LapTime < current.Lap.LapTime))))
             {
-                _reference = new ReferenceLap(best, ReferenceKind.PersonalBest, PbLabel);
+                var reference = new ReferenceLap(best, ReferenceKind.PersonalBest, PbLabel);
+                if (current != null && current == _userReference) _userReference = reference;
+                _reference = reference;
             }
             if (isNew) Ui(() => _tray?.Notify(title, text));
             else Log.Info($"Kept the faster personal best on disk, {LapData.FormatLapTime(best.LapTime)}");
@@ -771,7 +892,8 @@ namespace Telementor
         public void LoadReferenceFromIbt(string path)
         {
             bool offTrackInvalidates = Settings.OffTrackInvalidatesLap;
-            Task.Run(() => ScanIbt(path, offTrackInvalidates)).ContinueWith(t => Ui(() =>
+            var now = _tires;
+            Task.Run(() => ScanIbt(path, offTrackInvalidates, now)).ContinueWith(t => Ui(() =>
             {
                 if (t.IsFaulted)
                 {
@@ -790,14 +912,16 @@ namespace Telementor
                 }
 
                 string label = $"IBT {Path.GetFileNameWithoutExtension(path)} L{lap.LapNumber}";
-                _reference = new ReferenceLap(lap, ReferenceKind.Ibt, label);
+                _reference = _userReference = new ReferenceLap(lap, ReferenceKind.Ibt, label);
                 _tray?.Refresh();
                 _tray?.Notify("Reference loaded", $"{LapData.FormatLapTime(lap.LapTime)} · {lap.TrackName} · {lap.CarName}");
             }), TaskScheduler.Default);
         }
 
-        private static LapData? ScanIbt(string path, bool offTrackInvalidates) =>
-            LapLibrary.FastestInIbt(path, offTrackInvalidates);
+        /// <summary>The fastest lap on the tires fitted now. The user chose the file, so if there's none, its fastest on any.</summary>
+        private static LapData? ScanIbt(string path, bool offTrackInvalidates, TireType now) =>
+            LapLibrary.BestInIbt(path, offTrackInvalidates, now)
+            ?? (now != TireType.Unknown ? LapLibrary.BestInIbt(path, offTrackInvalidates, TireType.Unknown) : null);
 
         public void BrowseForGarage61Csv()
         {
@@ -812,7 +936,14 @@ namespace Telementor
 
         public void LoadReferenceFromGarage61Csv(string path, bool quiet = false, bool autoPicked = false)
         {
-            Task.Run(() => Garage61Csv.Load(path)).ContinueWith(t => Ui(() =>
+            Task.Run(() =>
+            {
+                var loaded = Garage61Csv.Load(path);
+                string id = Garage61Csv.ParseFileName(Path.GetFileNameWithoutExtension(path)).Id;
+                if (id.Length > 0) loaded.Lap.TireCompound = _garage61Tires.LookUp(new[] { id })[id];
+                loaded.Lap.Tires = _session?.TiresOf(loaded.Lap.TireCompound) ?? TireType.Unknown;
+                return loaded;
+            }).ContinueWith(t => Ui(() =>
             {
                 if (t.IsFaulted)
                 {
@@ -870,22 +1001,26 @@ namespace Telementor
         {
             var best = _best;
             var s = _session;
-            if (best == null && s != null) best = _best = LapStore.Load(s.ComboKey);
+            var now = _tires;
+            if (best == null && s != null) best = _best = LapStore.Load(s.ComboKey, now == TireType.Wet);
 
             // An .ibt or saved lap found in the laps folder counts as yours too.
             var found = _folderBest;
-            if (found != null && s != null && found.Lap.ComboKey == s.ComboKey && (best == null || found.Lap.LapTime < best.LapTime))
+            if (found != null && s != null && found.Lap.ComboKey == s.ComboKey
+                && Tires.Match(found.Lap.Tires, now) && (best == null || found.Lap.LapTime < best.LapTime))
             {
-                _reference = found;
+                _reference = _userReference = found;
                 _tray?.Refresh();
                 return;
             }
             if (best == null)
             {
-                _tray?.Notify("No personal best yet", "Drive a clean lap for this track/car first.");
+                _tray?.Notify("No personal best yet", now == TireType.Wet
+                    ? "Drive a clean lap for this track/car on wet tires first."
+                    : "Drive a clean lap for this track/car first.");
                 return;
             }
-            _reference = new ReferenceLap(best, ReferenceKind.PersonalBest, PbLabel);
+            _reference = _userReference = new ReferenceLap(best, ReferenceKind.PersonalBest, PbLabel);
             _tray?.Refresh();
         }
 
@@ -898,7 +1033,7 @@ namespace Telementor
                 return;
             }
             string label = $"Last lap L{last.LapNumber}" + (last.IsValid ? "" : " (invalid)");
-            _reference = new ReferenceLap(last, ReferenceKind.LastLap, label);
+            _reference = _userReference = new ReferenceLap(last, ReferenceKind.LastLap, label);
             _tray?.Refresh();
         }
 

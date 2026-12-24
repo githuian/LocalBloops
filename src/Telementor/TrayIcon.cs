@@ -27,6 +27,7 @@ namespace Telementor
         private readonly WF.ToolStripMenuItem _pinnable;
         private readonly WF.ToolStripMenuItem _outsideSession;
         private readonly WF.ToolStripMenuItem _teamLap;
+        private readonly WF.ToolStripMenuItem _autoTeamLap;
         private readonly WF.ToolStripMenuItem _teams;
         private readonly WF.ToolStripMenuItem _garage61Login;
         private readonly WF.ToolStripMenuItem _garage61Search;
@@ -72,6 +73,8 @@ namespace Telementor
             _garage61Save = new WF.ToolStripMenuItem("Save Garage 61 link for this track/car (from clipboard)", null, (_, _) => _controller.SaveGarage61LinkFromClipboard());
 
             _teamLap = new WF.ToolStripMenuItem("Get fastest team lap now", null, (_, _) => _controller.GetTeamLap());
+            _autoTeamLap = new WF.ToolStripMenuItem("Get the team lap automatically when joining a session", null,
+                (_, _) => { _controller.SetAutoTeamLap(!_controller.Settings.AutoTeamLap); Refresh(); });
             _teams = new WF.ToolStripMenuItem("Garage 61 team");
             _garage61Login = new WF.ToolStripMenuItem("Log in to Garage 61…", null, (_, _) =>
             {
@@ -100,6 +103,7 @@ namespace Telementor
             menu.Items.Add(_reference);
             menu.Items.Add(new WF.ToolStripSeparator());
             menu.Items.Add(_teamLap);
+            menu.Items.Add(_autoTeamLap);
             menu.Items.Add(_teams);
             menu.Items.Add(_garage61Login);
             menu.Items.Add(new WF.ToolStripSeparator());
@@ -158,7 +162,7 @@ namespace Telementor
             _status.Text = _controller.DemoMode
                 ? "Demo mode: fake session (iRacing ignored)"
                 : _controller.Connected
-                ? "iRacing: in a session"
+                ? "iRacing: in a session" + (_controller.TiresNow != TireType.Unknown ? " · " + Tires.Describe(_controller.TiresNow).ToLowerInvariant() : "")
                 : hasCombo ? "iRacing: not connected (last session below)" : "iRacing: not connected";
 
             // Track and car on their own lines so long names don't push the car off the end.
@@ -176,7 +180,7 @@ namespace Telementor
             }
 
             var r = _controller.Reference;
-            _reference.Text = r != null ? $"Ref: {LapData.FormatLapTime(r.Lap.LapTime)} ({Truncate(r.Label, 40)})" : "Ref: none";
+            _reference.Text = r != null ? $"Ref: {LapData.FormatLapTime(r.Lap.LapTime)} ({MenuText(Truncate(r.Description, 60))})" : "Ref: none";
 
             _unlock.Text = _controller.OverlayUnlocked ? "Lock overlay" : "Unlock overlay (move/resize)";
             _hide.Text = _controller.OverlayVisible ? "Hide overlay" : "Show overlay";
@@ -216,6 +220,8 @@ namespace Telementor
                 : "Log in to Garage 61…";
 
             _teamLap.Visible = account != null;
+            _autoTeamLap.Visible = account != null;
+            _autoTeamLap.Checked = _controller.Settings.AutoTeamLap;
             _teamLap.Enabled = !_controller.TeamLapBusy;
             _teamLap.Text = _controller.TeamLapBusy ? "Getting the fastest team lap…" : "Get fastest team lap now";
 

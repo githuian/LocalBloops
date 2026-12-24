@@ -306,6 +306,7 @@ namespace Telementor.Laps
             var lap = Resample(_samples, lapTime);
             lap.IsValid = _valid;
             lap.LapNumber = _lapNumber;
+            lap.TireCompound = _prev.TireCompound; // tires only change in the pits, which makes the lap invalid
             LapCompleted?.Invoke(lap);
         }
 

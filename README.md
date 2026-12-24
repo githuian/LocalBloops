@@ -5,10 +5,10 @@
 *Learn from faster laps.*
 
 A small iRacing overlay: a live delta bar plus speed and throttle/brake traces
-compared against a reference lap. Everything is local. Reference laps come from your own driving, from
-`.ibt` files on disk, or from Garage 61 CSV exports you've downloaded. It never connects to Garage 61. The only
-online service it uses is GitHub, to check this project's releases for updates (you can turn that off), and it has
-no NuGet dependencies (the irsdk reader is built in).
+compared against a reference lap on the same kind of tires, dry or wet. Reference laps come from your own driving, from
+`.ibt` files on disk, from Garage 61 CSV exports you've downloaded, or from your Garage 61 team if you log in.
+Without that login it never connects to Garage 61. Otherwise the only online service it uses is GitHub, to check this
+project's releases for updates (you can turn that off), and it has no NuGet dependencies (the irsdk reader is built in).
 
 ![Telementor overlay: delta bar, throttle and brake traces over the shaded reference lap, and the gear panel](docs/overlay.png)
 
@@ -94,7 +94,7 @@ The app runs from the tray icon; the top of its menu shows the version (and *Deb
 | Move/resize the overlay | **Ctrl+Shift+L** (or tray → *Unlock overlay*) unlocks it and adds an orange border. Drag anywhere inside to move it, or drag an edge or the bottom-right corner to resize, then press it again to lock. The position is saved. If another app already owns a hotkey, a tray notification says so; use the tray menu instead. |
 | Hide/show the overlay | **Ctrl+Shift+H**, or double-click the tray icon. The overlay also hides by itself whenever iRacing isn't in a session, and comes back when you join one (tray → *Show when not in a session* keeps it on screen). While unlocked it stays visible so you can position it. |
 | Find laps on Garage 61 | Tray → *Search Garage 61: {track} · {car}* (e.g. *Search Garage 61: Circuit de Spa-Francorchamps (Grand Prix) · Mazda MX-5 Cup*) opens Garage 61's lap search in your browser, filtered to the session's track and car. Outside a session it reads *Open Garage 61 search* and opens the unfiltered search. If Telementor doesn't know Garage 61's IDs for the combo yet, it opens the unfiltered search: pick the track and car there, copy the address bar, then choose tray → *Save Garage 61 link for this track/car (from clipboard)*. |
-| Get the fastest team lap from Garage 61 | Tray → *Log in to Garage 61…*, approve access in your browser, and pick your team under *Garage 61 team*. In a session, tray → *Get fastest team lap now* downloads the fastest teammate lap and makes it the reference, see [Garage 61 team laps](#garage-61-team-laps). |
+| Get the fastest team lap from Garage 61 | Tray → *Log in to Garage 61…*, approve access in your browser, and pick your team under *Garage 61 team*. In a session, tray → *Get fastest team lap now* downloads the fastest teammate lap and makes it the reference. It also happens by itself when you join a session (tray → *Get the team lap automatically when joining a session*, on by default), see [Garage 61 team laps](#garage-61-team-laps). |
 | Overlay a Garage 61 lap | Download the lap's telemetry CSV from Garage 61, then go to tray → *Load reference from Garage 61 CSV…* (opens in your laps folder if you set one, otherwise `Downloads`). The lap stays the reference across sessions and restarts until you pick another one. If the session's track length differs from the lap's by more than 3%, a tray notification warns you. |
 | Use the fastest Garage 61 lap automatically | Keep Garage 61 CSV exports in `Downloads` or anywhere in the laps folder, sorted into subfolders however you like (e.g. `gt4\bmw\`). When you join a track/car, Telementor picks the fastest one for it as the reference (tray → *Auto-pick fastest Garage 61 lap (Downloads + laps folder)*, on by default; *Pick fastest Garage 61 lap now* reruns it, and waits up to 6 s for a file that's still downloading or in use). A file matches when its name contains every word of iRacing's car name and track/layout name (case, accents and punctuation ignored) and the lap's GPS track length is within 3% of the session's. A Garage 61 lap you loaded by hand for the same track is kept. With no match, your personal best is used. |
 | Load a reference from an `.ibt` | Tray → *Load reference from .ibt…* (opens in your laps folder if you set one, otherwise `Documents\iRacing\telemetry`). The fastest valid lap in the file is used. |
@@ -117,12 +117,30 @@ The app runs from the tray icon; the top of its menu shows the version (and *Deb
 - **Delta bar:** live elapsed time minus the reference time at the same lap-distance %. Green means
   you're ahead and red means you're behind; the bar fills completely at ±2 s. `INVALID` appears when
   the current lap won't count.
-- **Reference:** the reference lap time and where it came from (`Local PB`, `Last lap`, `IBT …`, `G61 <driver>`).
+- **Reference:** the reference lap time and where it came from (`Local PB`, `Last lap`, `IBT …`, `G61 <driver>`),
+  with its tires: `Dry tires`, `Wet tires` or `tires unknown`. The line turns orange when the lap was on the other kind of
+  tires than the ones fitted now.
 - **Speed trace and throttle/brake traces:** they cover 150 m behind to 500 m ahead of the car. The
   reference is drawn dimmed and your live inputs bright, and the traces wrap across start/finish.
   The car's automatic downshift blips are left out: your live throttle never shows more than the pedal
   itself (iRacing's `ThrottleRaw`), and short throttle spikes at a downshift while braking are hidden in the
   reference, including ones the driver made by foot. Files on disk aren't changed.
+
+## Dry and wet tires
+
+Telementor reads which tires are fitted from iRacing, and only picks laps on the same kind: dry laps for dry tires,
+wet laps for wets. Different dry compounds count as the same. When you swap between dry and wet tires, it looks for a
+new reference right away.
+
+- Personal bests are kept separately for dry and wet tires.
+- `.ibt` files hold the tires of each lap.
+- Garage 61 CSVs don't say which tires were used. While you're logged in to Garage 61, Telementor looks them up by
+  the lap ID in the file name. That works only for laps Garage 61 lets the app see (yours and your teammates').
+- Laps whose tires aren't known, such as those saved by version 1.1.0 or older, are used as before on dry tires.
+  On wets they're only used when there's no wet lap.
+
+A reference you chose yourself from the tray menu stays, whatever the tires, until you choose another or change track
+or car. *Use my best lap* follows the tires.
 
 ## Garage 61 CSV import
 
@@ -134,19 +152,25 @@ Garage 61 exports one lap per file, sampled at 60 Hz, with `Speed`, `LapDistPct`
 
 - was driven by someone else in the chosen Garage 61 team,
 - is on the session's track and layout, in the same car, with the same setup type (open or fixed),
+- was on the same kind of tires as yours now, dry or wet,
 - is from the current season, and
 - is a clean, full lap whose telemetry you're allowed to see.
 
-There's no fallback to older seasons or the other setup type. If nothing fits, or Garage 61 can't be reached, a notification says why and your current reference stays. The lap is the reference until you pick another one, change track or car, or restart Telementor. Downloads are kept in `%LocalAppData%\Telementor\garage61` and reused; the automatic pick from `Downloads` and the laps folder doesn't look there, because it can't tell open from fixed setups.
+While you're logged in, this also happens by itself when you join a session and when you swap between dry and wet tires. The
+automatic lap only replaces a reference that Telementor chose, and only when it's faster. Turn it off with tray →
+*Get the team lap automatically when joining a session*.
 
-You log in on Garage 61's own page in your browser, so Telementor never sees your password. It asks only for *driving data* (your laps and your teammates'), and only reads. The login is stored encrypted for your Windows user in `garage61-login.dat`, never in the settings or the log. Telementor contacts Garage 61 only when you log in or ask for a team lap. *Log out of Garage 61* deletes the login from your computer.
+There's no fallback to older seasons, the other setup type or other tires. If nothing fits, or Garage 61 can't be reached, your current reference stays, and a notification says why if you asked for the lap yourself. The lap is the reference until you pick another one, change track or car, or restart Telementor. Downloads are kept in `%LocalAppData%\Telementor\garage61` and reused; the automatic pick from `Downloads` and the laps folder doesn't look there, because it can't tell open from fixed setups.
+
+You log in on Garage 61's own page in your browser, so Telementor never sees your password. It asks only for *driving data* (your laps and your teammates'), and only reads. The login is stored encrypted for your Windows user in `garage61-login.dat`, never in the settings or the log. Telementor contacts Garage 61 only while you're logged in: for team laps, and to look up the tires of CSV laps it considers. *Log out of Garage 61* deletes the login from your computer.
 
 ## Personal bests
 
 Every valid lap that beats the stored best for the current track/car combo is saved to:
 
 ```
-{laps folder}\{TrackID}_{CarPath}.json
+{laps folder}\{TrackID}_{CarPath}.json       on dry tires
+{laps folder}\{TrackID}_{CarPath}_wet.json   on wet tires
 ```
 
 The laps folder is `%LocalAppData%\Telementor\laps` unless you chose another one. Changing it doesn't move
@@ -179,7 +203,7 @@ When you join a track/car (and when you choose a new laps folder), Telementor se
 - Garage 61 CSV exports (`Garage 61 - … .csv`), matched as described above, together with the top level
   of `Downloads`
 - `.ibt` telemetry files recorded with the same track and car
-- saved laps named `{TrackID}_{CarPath}.json`
+- saved laps named `{TrackID}_{CarPath}.json` or `{TrackID}_{CarPath}_wet.json`
 
 The fastest Garage 61 lap becomes the reference when auto-pick is on. Otherwise the fastest `.ibt` or saved lap
 does, but only when it's faster than your personal best. A lap you picked yourself is kept.

@@ -258,28 +258,39 @@ namespace Telementor.Garage61
                 _cars.FirstOrDefault(c => Same(c.Platform, c.PlatformId, iRacingCarId))?.Id);
         }
 
-        /// <summary>The best lap this season of each driver in the team, for one track, car and setup type.</summary>
-        public async Task<List<G61Lap>> FindTeamLapsAsync(long track, long car, string team, bool fixedSetup, CancellationToken cancel)
+        /// <summary>
+        /// Laps this season by drivers in the team, for one track, car and setup type. Normally each driver's best. The
+        /// search can't ask for tires, and a driver's best is hardly ever on wets, so for those it returns every lap
+        /// that wasn't on a completely dry track.
+        /// </summary>
+        public async Task<List<G61Lap>> FindTeamLapsAsync(long track, long car, string team, bool fixedSetup, bool wetTires,
+            CancellationToken cancel)
         {
+            var wet = wetTires ? new[] { ("minConditionsTrackWetness", "1") } : Array.Empty<(string, string)>();
             var laps = new List<G61Lap>();
             for (int page = 0; page < MaxPages; page++)
             {
-                var found = Parse<G61List<G61Lap>>(await GetAsync("laps?" + Query(
+                var found = Parse<G61List<G61Lap>>(await GetAsync("laps?" + Query(wet.Concat(new[]
+                {
                     ("tracks", track.ToString(CultureInfo.InvariantCulture)),
                     ("cars", car.ToString(CultureInfo.InvariantCulture)),
                     ("teams", team),
                     ("age", "-1"), // this season only
                     ("sessionSetupTypes", fixedSetup ? "2" : "1"),
                     ("lapTypes", "1"), // full laps
-                    ("group", "driver"),
+                    ("group", wetTires ? "none" : "driver"),
                     ("limit", PageSize.ToString(CultureInfo.InvariantCulture)),
-                    ("offset", (page * PageSize).ToString(CultureInfo.InvariantCulture))), cancel).ConfigureAwait(false));
+                    ("offset", (page * PageSize).ToString(CultureInfo.InvariantCulture)),
+                }).ToArray()), cancel).ConfigureAwait(false));
                 var items = found.Items ?? Array.Empty<G61Lap>();
                 laps.AddRange(items);
                 if (items.Length < PageSize) break;
             }
             return laps;
         }
+
+        public async Task<G61Lap> GetLapAsync(string lapId, CancellationToken cancel) =>
+            Parse<G61Lap>(await GetAsync($"laps/{Uri.EscapeDataString(lapId)}", cancel).ConfigureAwait(false));
 
         public Task<byte[]> DownloadLapCsvAsync(string lapId, CancellationToken cancel) =>
             GetAsync($"laps/{Uri.EscapeDataString(lapId)}/csv", cancel);

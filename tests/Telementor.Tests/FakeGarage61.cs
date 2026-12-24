@@ -53,6 +53,8 @@ namespace Telementor.Tests
         public string[] Permissions { get; set; } = { "driving_data" };
         public object[] Teams { get; set; } = { new { name = "Fast & Friends", slug = "fast" }, new { name = "Other", slug = "other" } };
         public Dictionary<string, List<object>> LapsBySetup { get; } = new Dictionary<string, List<object>> { ["1"] = new List<object>(), ["2"] = new List<object>() };
+        /// <summary>Answers for /laps/{id}.</summary>
+        public Dictionary<string, object> Laps { get; } = new Dictionary<string, object>();
         public Dictionary<string, string> Csvs { get; } = new Dictionary<string, string>();
         public bool RefreshWorks { get; set; } = true;
         public int LimitNext { get; set; }
@@ -90,13 +92,16 @@ namespace Telementor.Tests
             });
         }
 
-        public static object Lap(string id, double time, string driver, bool clean = true, bool offtrack = false, bool visible = true) => new
+        public static object Lap(string id, double time, string driver, bool clean = true, bool offtrack = false, bool visible = true,
+            double? wetness = null, int? compound = null) => new
         {
             id,
             lapTime = time,
             clean,
             offtrack,
             canViewTelemetry = visible,
+            trackWetness = wetness,
+            tireCompound = compound,
             driver = new { id = "id-" + driver, slug = driver, firstName = driver, lastName = "Driver" },
             car = new { id = 8, name = "Test Car", platform = "iracing", platform_id = "77" },
             track = new { id = 396, name = "Test Ring", variant = "GP", platform = "iracing", platform_id = "55" },
@@ -167,13 +172,23 @@ namespace Telementor.Tests
             else if (path == "/api/v1/laps")
             {
                 var items = query["teams"] == "fast" ? LapsBySetup[query["sessionSetupTypes"]] : new List<object>();
+                items = items.Where(l => InRange(l, "trackWetness", query, "ConditionsTrackWetness")).ToList();
                 Reply(c, 200, new { total = items.Count, items });
             }
+            else if (path.StartsWith(laps, StringComparison.Ordinal) && Laps.TryGetValue(path.Substring(laps.Length), out var one))
+                Reply(c, 200, one);
             else if (path.StartsWith(laps, StringComparison.Ordinal) && path.EndsWith("/csv", StringComparison.Ordinal)
                 && Csvs.TryGetValue(path.Substring(laps.Length, path.Length - laps.Length - 4), out var csv))
                 Write(c, 200, "text/csv", Encoding.UTF8.GetBytes(csv));
             else
                 Reply(c, 403, new { message = "not visible", trace = "t" });
+        }
+
+        private static bool InRange(object lap, string property, Dictionary<string, string> query, string filter)
+        {
+            var value = (double?)lap.GetType().GetProperty(property)!.GetValue(lap);
+            return (!query.TryGetValue("min" + filter, out var min) || value >= double.Parse(min, CultureInfo.InvariantCulture))
+                && (!query.TryGetValue("max" + filter, out var max) || value <= double.Parse(max, CultureInfo.InvariantCulture));
         }
 
         private static void Reply(HttpListenerContext c, int status, object body) =>

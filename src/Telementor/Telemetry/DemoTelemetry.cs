@@ -93,6 +93,9 @@ namespace Telementor.Telemetry
             " TrackDisplayName: Telementor Demo Ring\n" +
             "DriverInfo:\n" +
             " DriverCarIdx: 0\n" +
+            " DriverTires:\n" +
+            " - TireIndex: 0\n" +
+            "   TireCompoundType: \"Hard\"\n" +
             " Drivers:\n" +
             " - CarIdx: 0\n" +
             "   UserName: Demo Driver\n" +
@@ -173,6 +176,7 @@ namespace Telementor.Telemetry
                         OnPitRoad = false,
                         TrackSurface = off ? TrackSurface.OffTrack : TrackSurface.OnTrack,
                         IsOnTrack = true,
+                        TireCompound = 0,
                     };
                     FrameReceived?.Invoke(f);
                 }
