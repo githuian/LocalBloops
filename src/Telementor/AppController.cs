@@ -1199,6 +1199,21 @@ namespace Telementor
             }
         }
 
+        /// <summary>Searches YouTube in the default browser for a guide to the current track and car.</summary>
+        public void OpenTrackGuideSearch()
+        {
+            var url = TrackGuides.SearchUrl(_connected && !_demoMode ? _session : null);
+            if (url == null) return; // the menu item is off then
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                _tray?.Notify("Couldn't open browser", ex.Message);
+            }
+        }
+
         /// <summary>Remembers the Garage 61 IDs from a filtered search URL on the clipboard for this track/car.</summary>
         public void SaveGarage61LinkFromClipboard()
         {

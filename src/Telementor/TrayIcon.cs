@@ -32,6 +32,7 @@ namespace Telementor
         private readonly WF.ToolStripMenuItem _garage61Login;
         private readonly WF.ToolStripMenuItem _garage61Search;
         private readonly WF.ToolStripMenuItem _garage61Save;
+        private readonly WF.ToolStripMenuItem _trackGuide;
         private readonly WF.ToolStripMenuItem _garage61AutoPick;
         private readonly WF.ToolStripMenuItem _lapsFolder;
         private readonly WF.ToolStripMenuItem _demo;
@@ -91,6 +92,8 @@ namespace Telementor
             _garage61Search = new WF.ToolStripMenuItem("Open Garage 61 search", null, (_, _) => _controller.OpenGarage61Search());
             _garage61Save = new WF.ToolStripMenuItem("Save Garage 61 link for this track/car (from clipboard)", null, (_, _) => _controller.SaveGarage61LinkFromClipboard());
 
+            _trackGuide = new WF.ToolStripMenuItem("Find a track guide on YouTube", null, (_, _) => _controller.OpenTrackGuideSearch());
+
             _teamLap = new WF.ToolStripMenuItem("Get fastest team lap now", null, (_, _) => _controller.GetTeamLap());
             _autoTeamLap = new WF.ToolStripMenuItem("Get the team lap automatically when joining a session", null,
                 (_, _) => { _controller.SetAutoTeamLap(!_controller.Settings.AutoTeamLap); Refresh(); });
@@ -126,6 +129,7 @@ namespace Telementor
             menu.Items.Add(_teams);
             menu.Items.Add(_garage61Login);
             menu.Items.Add(new WF.ToolStripSeparator());
+            menu.Items.Add(_trackGuide);
             menu.Items.Add(_garage61Search);
             menu.Items.Add(_garage61Save);
             menu.Items.Add(new WF.ToolStripMenuItem("Load reference from Garage 61 CSV…", null, (_, _) => _controller.BrowseForGarage61Csv()));
@@ -232,6 +236,10 @@ namespace Telementor
                 ? "Search Garage 61: " + Truncate(session!.Describe(), 80).Replace("&", "&&")
                 : "Open Garage 61 search";
             _garage61Save.Visible = inSession;
+            _trackGuide.Enabled = _controller.Connected && !_controller.DemoMode && TrackGuides.SearchUrl(session) != null;
+            _trackGuide.Text = _trackGuide.Enabled
+                ? "Find a track guide on YouTube: " + Truncate(session!.Describe(), 80).Replace("&", "&&")
+                : "Find a track guide on YouTube (join a session first)";
             RefreshGarage61Login();
 
             var update = _controller.AvailableUpdate;
