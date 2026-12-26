@@ -266,27 +266,68 @@ namespace Telementor.Garage61
         public async Task<List<G61Lap>> FindTeamLapsAsync(long track, long car, string team, bool fixedSetup, bool wetTires,
             CancellationToken cancel)
         {
-            var wet = wetTires ? new[] { ("minConditionsTrackWetness", "1") } : Array.Empty<(string, string)>();
             var laps = new List<G61Lap>();
             for (int page = 0; page < MaxPages; page++)
             {
-                var found = Parse<G61List<G61Lap>>(await GetAsync("laps?" + Query(wet.Concat(new[]
-                {
-                    ("tracks", track.ToString(CultureInfo.InvariantCulture)),
-                    ("cars", car.ToString(CultureInfo.InvariantCulture)),
-                    ("teams", team),
-                    ("age", "-1"), // this season only
-                    ("sessionSetupTypes", fixedSetup ? "2" : "1"),
-                    ("lapTypes", "1"), // full laps
-                    ("group", wetTires ? "none" : "driver"),
-                    ("limit", PageSize.ToString(CultureInfo.InvariantCulture)),
-                    ("offset", (page * PageSize).ToString(CultureInfo.InvariantCulture)),
-                }).ToArray()), cancel).ConfigureAwait(false));
-                var items = found.Items ?? Array.Empty<G61Lap>();
+                var items = await FindLapsAsync(track, car, team, fixedSetup, wetTires, null, page * PageSize, cancel).ConfigureAwait(false);
                 laps.AddRange(items);
                 if (items.Length < PageSize) break;
             }
             return laps;
+        }
+
+        /// <summary>
+        /// The same search among everyone whose laps Garage 61 lets this app show the user. Until Garage 61 approves
+        /// the app for searching all visible laps, that's only the user and their teammates. It can be thousands of
+        /// drivers in no known order, so each full page narrows the search to laps faster than the best good one so
+        /// far. The slower laps may therefore be incomplete, but not the fastest.
+        /// </summary>
+        /// <param name="good">Whether a lap could be used. Not used to narrow the search on wet tires, where the fastest
+        /// lap isn't always the best match.</param>
+        /// <param name="maxLapTime">Only laps up to this time, in seconds; null for all.</param>
+        public async Task<List<G61Lap>> FindVisibleLapsAsync(long track, long car, bool fixedSetup, bool wetTires, double? maxLapTime,
+            Func<G61Lap, bool> good, CancellationToken cancel)
+        {
+            var laps = new List<G61Lap>();
+            int offset = 0;
+            for (int page = 0; page < MaxPages; page++)
+            {
+                var items = await FindLapsAsync(track, car, null, fixedSetup, wetTires, maxLapTime, offset, cancel).ConfigureAwait(false);
+                laps.AddRange(items);
+                if (items.Length < PageSize) break;
+                double best = wetTires ? double.MaxValue : items.Where(good).Select(l => l.LapTime).DefaultIfEmpty(double.MaxValue).Min();
+                if (best < (maxLapTime ?? double.MaxValue))
+                {
+                    maxLapTime = best;
+                    offset = 0;
+                }
+                else
+                {
+                    offset += PageSize;
+                }
+            }
+            return laps;
+        }
+
+        private async Task<G61Lap[]> FindLapsAsync(long track, long car, string? team, bool fixedSetup, bool wetTires, double? maxLapTime,
+            int offset, CancellationToken cancel)
+        {
+            var query = new List<(string, string)>
+            {
+                ("tracks", track.ToString(CultureInfo.InvariantCulture)),
+                ("cars", car.ToString(CultureInfo.InvariantCulture)),
+                ("age", "-1"), // this season only
+                ("sessionSetupTypes", fixedSetup ? "2" : "1"),
+                ("lapTypes", "1"), // full laps
+                ("group", wetTires ? "none" : "driver"),
+                ("limit", PageSize.ToString(CultureInfo.InvariantCulture)),
+                ("offset", offset.ToString(CultureInfo.InvariantCulture)),
+            };
+            if (team != null) query.Add(("teams", team));
+            if (wetTires) query.Add(("minConditionsTrackWetness", "1"));
+            if (maxLapTime is double max) query.Add(("maxLapTime", max.ToString("0.####", CultureInfo.InvariantCulture)));
+            return Parse<G61List<G61Lap>>(await GetAsync("laps?" + Query(query.ToArray()), cancel).ConfigureAwait(false)).Items
+                ?? Array.Empty<G61Lap>();
         }
 
         public async Task<G61Lap> GetLapAsync(string lapId, CancellationToken cancel) =>
@@ -294,6 +335,10 @@ namespace Telementor.Garage61
 
         public Task<byte[]> DownloadLapCsvAsync(string lapId, CancellationToken cancel) =>
             GetAsync($"laps/{Uri.EscapeDataString(lapId)}/csv", cancel);
+
+        /// <summary>The lap's iRacing ghost file, for laps with <see cref="G61Lap.GhostAvailable"/>.</summary>
+        public Task<byte[]> DownloadGhostAsync(string lapId, CancellationToken cancel) =>
+            GetAsync($"laps/{Uri.EscapeDataString(lapId)}/ghost.bin", cancel);
 
         private async Task<byte[]> GetAsync(string path, CancellationToken cancel)
         {

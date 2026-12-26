@@ -154,8 +154,14 @@ namespace Telementor
         /// <summary>Slug of the Garage 61 team whose laps to use. The login itself is never kept in this file.</summary>
         public string? Garage61Team { get; set; }
 
-        /// <summary>While logged in to Garage 61, get the fastest team lap on joining a session.</summary>
+        /// <summary>While logged in to Garage 61, get the fastest lap on joining a session.</summary>
         public bool AutoTeamLap { get; set; } = true;
+
+        /// <summary>Look for that lap beyond the team too, as far as Garage 61 lets the app.</summary>
+        public bool Garage61Everyone { get; set; } = true;
+
+        /// <summary>Also save that lap's ghost file for iRacing, in sessions where iRacing can show it.</summary>
+        public bool SaveGhosts { get; set; } = true;
 
         /// <summary>Garage 61 track IDs saved from search links, keyed by iRacing TrackID.</summary>
         public Dictionary<string, int> Garage61Tracks { get; set; } = new Dictionary<string, int>();

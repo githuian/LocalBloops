@@ -75,6 +75,8 @@ namespace Telementor.Garage61
         public bool PitIn { get; set; }
         public bool PitOut { get; set; }
         public bool CanViewTelemetry { get; set; }
+        /// <summary>Garage 61 has the lap's iRacing ghost file.</summary>
+        public bool GhostAvailable { get; set; }
         /// <summary>Taken to be iRacing's own number for the compound; Garage 61 doesn't say.</summary>
         public int? TireCompound { get; set; }
 

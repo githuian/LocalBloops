@@ -133,13 +133,14 @@ namespace Telementor
         {
         }
 
-        internal AppController(Dispatcher ui, Settings settings, Garage61Client garage61, string teamLapsFolder)
+        internal AppController(Dispatcher ui, Settings settings, Garage61Client garage61, string teamLapsFolder, string? ghostsFolder = null)
         {
             _ui = ui;
             Settings = settings;
             _garage61 = garage61;
             _garage61Tires = new Garage61Tires(garage61);
             _teamLapsFolder = teamLapsFolder;
+            _ghostsFolder = ghostsFolder ?? GhostLaps.DefaultFolder;
             _recorder.OffTrackInvalidates = Settings.OffTrackInvalidatesLap;
             LapStore.Folder = Settings.EffectiveLapsFolder;
         }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using Telementor.Laps;
@@ -12,6 +13,8 @@ namespace Telementor.Telemetry
     public sealed class SessionInfo
     {
         public string TrackId { get; private set; } = "";
+        /// <summary>iRacing's internal name for the track and layout, e.g. "okayama full".</summary>
+        public string TrackName { get; private set; } = "";
         public string TrackDisplayName { get; private set; } = "";
         /// <summary>Layout name, e.g. "Grand Prix Pits"; empty for single-layout tracks.</summary>
         public string TrackConfigName { get; private set; } = "";
@@ -26,6 +29,12 @@ namespace Telementor.Telemetry
         public string CarId { get; private set; } = "";
         /// <summary>Whether the session has a fixed setup; null when iRacing doesn't say.</summary>
         public bool? FixedSetup { get; private set; }
+        /// <summary>What kind of session it is, in iRacing's words, e.g. "Test, Offline Testing".</summary>
+        public string Kind { get; private set; } = "";
+
+        /// <summary>Whether iRacing shows a ghost car in this kind of session: testing, time trials and time attack.</summary>
+        public bool ShowsGhost => new[] { "test", "time trial", "time attack" }
+            .Any(k => Kind.Contains(k, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>The car's tire compounds by index, e.g. 0 "Hard", 1 "Wet". Empty when iRacing doesn't say.</summary>
         private readonly Dictionary<int, string> _compounds = new Dictionary<int, string>();
@@ -49,10 +58,14 @@ namespace Telementor.Telemetry
             var info = new SessionInfo
             {
                 TrackId = Value(yaml, "TrackID"),
+                TrackName = Value(yaml, "TrackName"),
                 TrackDisplayName = Value(yaml, "TrackDisplayName"),
                 TrackConfigName = Value(yaml, "TrackConfigName"),
                 FixedSetup = Value(yaml, "IsFixedSetup") switch { "1" => true, "0" => false, _ => null },
             };
+
+            info.Kind = string.Join(", ", Regex.Matches(yaml, @"^[\s-]*(?:EventType|SessionType):[ \t]*(.*?)\s*$", RegexOptions.Multiline)
+                .Select(m => Unquote(m.Groups[1].Value)).Where(k => k.Length > 0).Distinct());
 
             var len = Regex.Match(yaml, @"^\s*TrackLength:\s*([\d.]+)\s*(km|mi)", RegexOptions.Multiline);
             if (len.Success && double.TryParse(len.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var l))

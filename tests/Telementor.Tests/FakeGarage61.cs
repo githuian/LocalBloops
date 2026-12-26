@@ -53,6 +53,13 @@ namespace Telementor.Tests
         public string[] Permissions { get; set; } = { "driving_data" };
         public object[] Teams { get; set; } = { new { name = "Fast & Friends", slug = "fast" }, new { name = "Other", slug = "other" } };
         public Dictionary<string, List<object>> LapsBySetup { get; } = new Dictionary<string, List<object>> { ["1"] = new List<object>(), ["2"] = new List<object>() };
+        /// <summary>Laps by drivers outside the teams, seen only while <see cref="Approved"/>.</summary>
+        public Dictionary<string, List<object>> OutsideLapsBySetup { get; } = new Dictionary<string, List<object>> { ["1"] = new List<object>(), ["2"] = new List<object>() };
+        /// <summary>The app may search all visible laps.</summary>
+        public bool Approved { get; set; }
+        /// <summary>Whether a search without a team works at all.</summary>
+        public bool WideSearchWorks { get; set; } = true;
+        public Dictionary<string, byte[]> Ghosts { get; } = new Dictionary<string, byte[]>();
         /// <summary>Answers for /laps/{id}.</summary>
         public Dictionary<string, object> Laps { get; } = new Dictionary<string, object>();
         public Dictionary<string, string> Csvs { get; } = new Dictionary<string, string>();
@@ -93,13 +100,14 @@ namespace Telementor.Tests
         }
 
         public static object Lap(string id, double time, string driver, bool clean = true, bool offtrack = false, bool visible = true,
-            double? wetness = null, int? compound = null) => new
+            double? wetness = null, int? compound = null, bool ghost = false) => new
         {
             id,
             lapTime = time,
             clean,
             offtrack,
             canViewTelemetry = visible,
+            ghostAvailable = ghost,
             trackWetness = wetness,
             tireCompound = compound,
             driver = new { id = "id-" + driver, slug = driver, firstName = driver, lastName = "Driver" },
@@ -171,15 +179,22 @@ namespace Telementor.Tests
                 Reply(c, 200, new { total = 1, items = new object[] { new { id = 8, name = "Test Car", platform = "iracing", platform_id = "77" } } });
             else if (path == "/api/v1/laps")
             {
-                var items = query["teams"] == "fast" ? LapsBySetup[query["sessionSetupTypes"]] : new List<object>();
-                items = items.Where(l => InRange(l, "trackWetness", query, "ConditionsTrackWetness")).ToList();
-                Reply(c, 200, new { total = items.Count, items });
+                string setup = query["sessionSetupTypes"];
+                bool wide = !query.TryGetValue("teams", out var team);
+                if (wide && !WideSearchWorks) { Reply(c, 500, new { message = "too much", trace = "t" }); return; }
+                var items = wide || team == "fast" ? LapsBySetup[setup] : new List<object>();
+                if (wide && Approved) items = OutsideLapsBySetup[setup].Concat(items).ToList();
+                items = items.Where(l => InRange(l, "trackWetness", query, "ConditionsTrackWetness") && InRange(l, "lapTime", query, "LapTime")).ToList();
+                Reply(c, 200, new { total = items.Count, items = items.Skip(int.Parse(query["offset"])).Take(int.Parse(query["limit"])) });
             }
             else if (path.StartsWith(laps, StringComparison.Ordinal) && Laps.TryGetValue(path.Substring(laps.Length), out var one))
                 Reply(c, 200, one);
             else if (path.StartsWith(laps, StringComparison.Ordinal) && path.EndsWith("/csv", StringComparison.Ordinal)
                 && Csvs.TryGetValue(path.Substring(laps.Length, path.Length - laps.Length - 4), out var csv))
                 Write(c, 200, "text/csv", Encoding.UTF8.GetBytes(csv));
+            else if (path.StartsWith(laps, StringComparison.Ordinal) && path.EndsWith("/ghost.bin", StringComparison.Ordinal)
+                && Ghosts.TryGetValue(path.Substring(laps.Length, path.Length - laps.Length - 10), out var ghost))
+                Write(c, 200, "application/octet-stream", ghost);
             else
                 Reply(c, 403, new { message = "not visible", trace = "t" });
         }
