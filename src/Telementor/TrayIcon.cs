@@ -28,7 +28,6 @@ namespace Telementor
         private readonly WF.ToolStripMenuItem _outsideSession;
         private readonly WF.ToolStripMenuItem _teamLap;
         private readonly WF.ToolStripMenuItem _autoTeamLap;
-        private readonly WF.ToolStripMenuItem _everyone;
         private readonly WF.ToolStripMenuItem _saveGhosts;
         private readonly WF.ToolStripMenuItem _ghost;
         private readonly WF.ToolStripMenuItem _teams;
@@ -97,12 +96,10 @@ namespace Telementor
 
             _trackGuide = new WF.ToolStripMenuItem("Find a track guide on YouTube", null, (_, _) => _controller.OpenTrackGuideSearch());
 
-            _teamLap = new WF.ToolStripMenuItem("Download the fastest Garage 61 lap now", null, (_, _) => _controller.GetTeamLap());
-            _autoTeamLap = new WF.ToolStripMenuItem("Download the fastest Garage 61 lap when joining a session", null,
+            _teamLap = new WF.ToolStripMenuItem("Get fastest team lap now", null, (_, _) => _controller.GetTeamLap());
+            _autoTeamLap = new WF.ToolStripMenuItem("Get the team lap automatically when joining a session", null,
                 (_, _) => { _controller.SetAutoTeamLap(!_controller.Settings.AutoTeamLap); Refresh(); });
-            _everyone = new WF.ToolStripMenuItem("Look beyond my team (as far as Garage 61 allows)", null,
-                (_, _) => { _controller.SetGarage61Everyone(!_controller.Settings.Garage61Everyone); Refresh(); });
-            _saveGhosts = new WF.ToolStripMenuItem("Save the lap's ghost for iRacing too (test, time trial, time attack)", null,
+            _saveGhosts = new WF.ToolStripMenuItem("Save the team lap's ghost for iRacing too (test, time trial, time attack)", null,
                 (_, _) => { _controller.SetSaveGhosts(!_controller.Settings.SaveGhosts); Refresh(); });
             _ghost = new WF.ToolStripMenuItem("Ghost", null, (_, _) => _controller.ShowGhostFile())
             {
@@ -138,7 +135,6 @@ namespace Telementor
             menu.Items.Add(_teamLap);
             menu.Items.Add(_ghost);
             menu.Items.Add(_autoTeamLap);
-            menu.Items.Add(_everyone);
             menu.Items.Add(_saveGhosts);
             menu.Items.Add(_teams);
             menu.Items.Add(_garage61Login);
@@ -277,14 +273,13 @@ namespace Telementor
             _teamLap.Visible = account != null;
             _autoTeamLap.Visible = account != null;
             _autoTeamLap.Checked = _controller.Settings.AutoTeamLap;
-            _everyone.Visible = _saveGhosts.Visible = account != null;
-            _everyone.Checked = _controller.Settings.Garage61Everyone;
+            _saveGhosts.Visible = account != null;
             _saveGhosts.Checked = _controller.Settings.SaveGhosts;
             string? ghost = _controller.GhostFile;
             _ghost.Visible = ghost != null;
             if (ghost != null) _ghost.Text = "Load in iRacing: " + MenuText(Truncate(System.IO.Path.GetFileName(ghost), 70));
             _teamLap.Enabled = !_controller.TeamLapBusy;
-            _teamLap.Text = _controller.TeamLapBusy ? "Getting the fastest Garage 61 lap…" : "Download the fastest Garage 61 lap now";
+            _teamLap.Text = _controller.TeamLapBusy ? "Getting the fastest team lap…" : "Get fastest team lap now";
 
             var teams = account?.Teams ?? Array.Empty<G61Team>();
             _teams.Visible = teams.Length > 0;

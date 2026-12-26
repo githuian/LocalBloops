@@ -41,9 +41,8 @@ namespace Telementor.Tests
             return client;
         }
 
-        private Task<TeamLaps.Result> FindAsync(Garage61Client client, SessionInfo session, TireType now = TireType.Unknown,
-            bool team = true, bool everyone = false) =>
-            TeamLaps.FindFastestAsync(client, session, team ? _team : null, everyone, 396, 8, now, LapsFolder, CancellationToken.None);
+        private Task<TeamLaps.Result> FindAsync(Garage61Client client, SessionInfo session, TireType now = TireType.Unknown) =>
+            TeamLaps.FindFastestAsync(client, session, _team, 396, 8, now, LapsFolder, CancellationToken.None);
 
         [Theory]
         [InlineData("1", true)]
@@ -186,60 +185,6 @@ namespace Telementor.Tests
             Assert.Equal("open", (await FindAsync(client, Session("0"))).Lap.Id);
         }
 
-        [Fact]
-        public async Task Looks_beyond_the_team_only_as_far_as_Garage_61_allows()
-        {
-            _site.LapsBySetup["2"].Add(FakeGarage61.Lap("mate", 60, "Mate"));
-            _site.OutsideLapsBySetup["2"].AddRange(new[]
-            {
-                FakeGarage61.Lap("slower", 62, "Slower"),
-                FakeGarage61.Lap("hidden", 50, "Hidden", visible: false),
-                FakeGarage61.Lap("quick", 58, "Quick"),
-            });
-            foreach (var (id, time) in new[] { ("mate", 60.0), ("quick", 58.0) }) _site.Csvs[id] = FakeGarage61.Csv(time);
-            var client = await LoggedInAsync();
-
-            var found = await FindAsync(client, Session("1"), everyone: true);
-            Assert.Equal(("mate", true), (found.Lap.Id, found.FromTeam));
-            Assert.Equal("mate", (await FindAsync(client, Session("1"), team: false, everyone: true)).Lap.Id);
-
-            _site.Approved = true;
-            found = await FindAsync(client, Session("1"), everyone: true);
-            Assert.Equal(("quick", false), (found.Lap.Id, found.FromTeam));
-            string wide = _site.Requests.Last(r => r.StartsWith("/api/v1/laps?", StringComparison.Ordinal));
-            Assert.Contains("maxLapTime=60", wide);
-            Assert.DoesNotContain("teams=", wide);
-            Assert.Equal("quick", (await FindAsync(client, Session("1"), team: false, everyone: true)).Lap.Id);
-            Assert.Equal("mate", (await FindAsync(client, Session("1"))).Lap.Id); // turned off
-
-            _site.WideSearchWorks = false;
-            Assert.Equal("mate", (await FindAsync(client, Session("1"), everyone: true)).Lap.Id);
-            await Assert.ThrowsAsync<Garage61Exception>(() => FindAsync(client, Session("1"), team: false, everyone: true));
-        }
-
-        [Fact]
-        public async Task Uses_the_team_lap_when_the_fastest_ones_do_not_load()
-        {
-            _site.LapsBySetup["2"].Add(FakeGarage61.Lap("mate", 60, "Mate"));
-            _site.Csvs["mate"] = FakeGarage61.Csv(60);
-            _site.OutsideLapsBySetup["2"].AddRange(Enumerable.Range(0, 8).Select(i => FakeGarage61.Lap("broken" + i, 50 + i, "D" + i)));
-            _site.Approved = true;
-            var found = await FindAsync(await LoggedInAsync(), Session("1"), everyone: true);
-            Assert.Equal(("mate", true), (found.Lap.Id, found.FromTeam));
-        }
-
-        [Fact]
-        public async Task Finds_the_fastest_of_very_many_drivers()
-        {
-            // The fastest is far beyond the pages the app would read one by one.
-            _site.OutsideLapsBySetup["2"].AddRange(Enumerable.Range(0, 7000).Select(i => FakeGarage61.Lap("lap" + i, 70 + i % 1000 * 0.01, "D" + i)));
-            _site.OutsideLapsBySetup["2"].Add(FakeGarage61.Lap("quick", 58, "Quick"));
-            _site.Csvs["quick"] = FakeGarage61.Csv(58);
-            _site.Approved = true;
-            Assert.Equal("quick", (await FindAsync(await LoggedInAsync(), Session("1"), team: false, everyone: true)).Lap.Id);
-            Assert.Equal(2, _site.Count("/api/v1/laps?"));
-        }
-
         [Theory]
         [InlineData("Test", true)]
         [InlineData("Time Trial", true)]
@@ -289,6 +234,7 @@ namespace Telementor.Tests
             var settings = Settings.Load(Path.Combine(_folder, "settings.json"));
             settings.LapsFolder = Path.Combine(_folder, "laps");
             settings.AutoPickGarage61 = false;
+            settings.Garage61Team = "fast";
             string lapFiles = Path.Combine(_folder, "iRacing", "lapfiles");
             Directory.CreateDirectory(lapFiles);
 
@@ -301,7 +247,7 @@ namespace Telementor.Tests
 
                 Private("_session").SetValue(app, Session("1"));
                 await RunAsync(app, userAsked: false);
-                Assert.Equal("G61 Good Driver (fixed)", app.Reference!.Label); // without a team chosen
+                Assert.Equal("G61 Good Driver (fixed)", app.Reference!.Label);
                 Assert.Null(app.GhostFile);
                 Assert.Equal(0, _site.Count("/api/v1/laps/good/ghost.bin"));
 
@@ -479,7 +425,6 @@ namespace Telementor.Tests
             var settings = Settings.Load(Path.Combine(_folder, "settings.json"));
             settings.LapsFolder = Path.Combine(_folder, "laps");
             settings.AutoPickGarage61 = false;
-            settings.Garage61Everyone = false;
 
             await OnUiThread(async () =>
             {
